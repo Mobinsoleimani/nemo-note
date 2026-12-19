@@ -1,7 +1,27 @@
-env
-
-nemo-dependency/
-
+# environments
+env/
 venv/
+.venv/
+nemo-note/          # legacy venv directory name in this repo
 
-nemo-note/
+# models & generated output (large / reproducible)
+nemo-dependency/
+output/
+
+# build artifacts
+target/
+backend/target/
+Cargo.lock
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# IDE / OS
+.idea/
+.DS_Store
+
+# secrets & browser state (notebooklm auth lives in ~/.notebooklm)
+.env
+storage_state.json

@@ -1,0 +1,7 @@
+# Nemo-Note core: local Persian ASR (CPU) + web app. No GPU required.
+fastapi==0.143.0
+uvicorn==0.54.0
+python-multipart==0.0.32
+sherpa-onnx==1.13.8
+soundfile==0.14.0
+numpy==2.5.3

@@ -1,0 +1,4 @@
+# Optional: NotebookLM integration (unofficial CLI + browser automation).
+# The app works fully without it — transcripts are still saved and downloadable;
+# only the automatic NotebookLM sync is disabled.
+notebooklm-py==0.8.4
