@@ -1,3 +1,4 @@
+.gitignore
 # environments
 env/
 venv/

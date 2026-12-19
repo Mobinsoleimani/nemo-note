@@ -228,8 +228,6 @@ python scripts/selftest.py --long 45        # 45-minute stress test
 
 ## Credits and license
 
-- Speech model: **Shenava / VisualEars** — `Shenava-Koochik v1.5` by Reza Sayar,
-  Apache-2.0. Source: `Reza2kn/Shenava-Koochik-v1.5-RNNT-sherpa-onnx` on Hugging Face.
 - Runtime: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (k2-fsa),
   FastAPI, and the community `notebooklm-py` CLI.
 - NotebookLM is a product of Google. This project uses an unofficial CLI and is
