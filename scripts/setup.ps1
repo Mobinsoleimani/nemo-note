@@ -1,4 +1,4 @@
-# Nemo-Note setup (Windows)
+﻿# Nemo-Note setup (Windows)
 #
 # Installs Python (via winget if missing), creates the virtual environment,
 # installs dependencies, downloads the ASR model, and checks for ffmpeg.
@@ -135,11 +135,11 @@ try {
         } else {
             Ok "NotebookLM CLI installed."
             # Sign-in uses a browser already on the student's system: a
-            # Chrome/Edge sign-in window, or — for any other installed browser
-            # (Firefox, Brave, ...) — a one-time local import of that browser's
+            # Chrome/Edge sign-in window, or - for any other installed browser
+            # (Firefox, Brave, ...) - a one-time local import of that browser's
             # Google session. No browser is ever downloaded unless the student
             # explicitly opts in (NOTEBOOKLM_LOGIN_BROWSER=chromium).
-            Ok "Sign-in will use a browser already on this computer — no extra download needed."
+            Ok "Sign-in will use a browser already on this computer - no extra download needed."
         }
     } else {
         Warn "Skipping NotebookLM extras (-NoNotebookLM). Transcription works fully without it."
