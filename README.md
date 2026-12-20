@@ -95,8 +95,10 @@ To stop: press Ctrl+C in the terminal.
    - download buttons: **TXT**, **Markdown**, **SRT** (subtitles), **JSON**,
    - a **copy** button.
 4. Files are also saved on disk under the `output/` folder.
-5. With NotebookLM connected (see below), transcripts are sent automatically;
-   you can also press "Send to NotebookLM" manually, or
+5. With NotebookLM connected (see below), press **"Send to NotebookLM"** on
+   the finished job to send it — nothing is uploaded without that explicit
+   action. (You can opt in to automatic syncing in Settings; then transcripts
+   are sent automatically.) You can also use
    "Generate notes with NotebookLM" to have NotebookLM write structured study
    notes (summary, key topics, definitions, examples, review questions) —
    in Persian — and save them as a note in your notebook.
@@ -123,6 +125,111 @@ it — everything above works without it. If you want it:
    computer; your Google account is untouched).
 
 If a session expires, the app tells you and offers the same connect flow again.
+
+### NotebookLM: how login works, network, proxy and VPN
+
+**How the sign-in works.** Pressing "Connect my account" starts the official
+`notebooklm login` process from the installed `notebooklm-py` CLI (pinned to
+0.8.4). It opens a real browser window on **Google's own sign-in page** — the
+app never sees, asks for, or stores your password. When Google reports the
+sign-in is complete, the CLI captures the resulting session and saves it
+itself (`~/.notebooklm/…/storage_state.json`), then exits. Nemo-Note then runs
+`notebooklm auth check` to **verify the saved session** before showing
+"connected"; an exit code alone is never treated as success.
+
+**Which browser?** Any browser you already have — Nemo-Note never downloads
+one unless you explicitly opt in. It picks the mechanism automatically:
+
+1. **Google Chrome / Microsoft Edge installed** → a sign-in window opens in
+   that browser, using a dedicated CLI-managed profile under `~/.notebooklm/`
+   (not your personal browsing profile — your regular history, extensions,
+   and passwords are untouched).
+2. **Any other installed browser** (Firefox, Brave, Chromium, Vivaldi, Opera,
+   LibreWolf, Zen, Arc, Safari, ...) → Nemo-Note reads your Google session
+   directly from that browser's local profile — **no login window at all**.
+   Your browser just needs to be signed in to Google (notebooklm.google.com
+   or accounts.google.com). If the message says the browser's session
+   database is locked, close that browser completely and retry.
+3. **Nothing found** → Nemo-Note lists the options instead of downloading
+   anything.
+
+Notes:
+
+* The session import is performed by the official CLI
+  (`notebooklm login --browser-cookies`, `notebooklm-py[cookies]` extra): a
+  local read of the browser's own profile — nothing is uploaded, and the
+  resulting session stays on your computer (0600/0700 permissions).
+* **Windows + Chrome/Edge:** their cookie stores use App-Bound Encryption
+  that external tools cannot read. On Windows, prefer **Firefox** as the
+  import source (the CLI's own recommendation) — or use the Chrome/Edge
+  sign-in window, which works there.
+* **Bundled Chromium** (one-time ~150 MB download) is used only when you
+  explicitly set `NOTEBOOKLM_LOGIN_BROWSER=chromium`.
+* Force a specific mechanism with `NOTEBOOKLM_LOGIN_BROWSER`: window
+  channels `chromium` / `chrome` / `msedge`, or an import name such as
+  `firefox`, `brave`, `edge`, `safari`, `arc`, `vivaldi`, `opera`,
+  `librewolf`, `zen`, `chromium`, `opera-gx`, `ie`, `octo`.
+
+Two timeouts work together during sign-in:
+
+* `NOTEBOOKLM_LOGIN_TIMEOUT` (default 300 s) — how long the CLI waits for you
+  to finish the sign-in in the browser window.
+* `NOTEBOOKLM_LOGIN_GRACE` (default 120 s) — extra time the app gives the
+  login process *after* that, so it can capture cookies, write the session
+  file, and finish post-login steps. The app only kills the process after
+  this combined budget — and even then it first checks whether a valid
+  session was already saved, so a sign-in that finished at the last moment is
+  never discarded. If verification itself cannot run (e.g. the CLI is
+  temporarily unreachable), the attempt ends as "unverified" instead of a
+  false failure — use **Settings → Test connection** to re-check.
+
+**Network requirements.** Two different network paths are involved:
+
+1. **The sign-in browser window** must reach `accounts.google.com` and
+   `notebook.google.com`. It uses your **operating-system** proxy/VPN
+   settings. It does *not* reliably read `HTTP_PROXY`/`HTTPS_PROXY`
+   environment variables (this is Chromium/Chrome behavior, not an app
+   choice).
+2. **The CLI's API calls** (Python/httpx) *do* honor `HTTP_PROXY`,
+   `HTTPS_PROXY`, and `ALL_PROXY` environment variables. A `socks5://` proxy
+   additionally needs the `socksio` package (installed by
+   `requirements-notebooklm.txt`).
+
+Because of this split, a browser that cannot reach Google while your terminal
+can is the classic "login times out" symptom behind proxies/VPNs. Fixes, in
+order of preference:
+
+* Run your VPN/proxy client in **system/TUN mode** so all applications (the
+  browser included) are covered.
+* Or configure the **system proxy** in your OS network settings (Windows:
+  Settings → Network → Proxy; macOS: System Settings → Wi-Fi → Details →
+  Proxies; Linux: your desktop's network proxy settings).
+* When proxy environment variables are present, the connect dialog shows a
+  note about this (credentials are never displayed or logged).
+
+**Common timeout causes.** Slow access to Google; a sign-in that genuinely
+takes longer than the configured timeout (raise
+`NOTEBOOKLM_LOGIN_TIMEOUT`); proxy/VPN interference (see above); or — only if
+you explicitly opted in to the bundled Chromium — its one-time first-use
+download (the app detects this and tells you to retry). If Google answers
+with a CAPTCHA / "unusual traffic" / access-denied page, Nemo-Note says so
+explicitly and never retries automatically (retrying would only prolong the
+block) — wait a while and try again, possibly from a different network.
+
+**Safe retry and recovery.** Retrying is always safe: the app kills the whole
+sign-in process tree (including its browser window) on cancel, timeout, or
+app shutdown, so a previous attempt cannot block the next one. If you ever
+see a "profile is still locked" message, close any leftover sign-in windows
+and wait a few seconds; restarting the app also clears leftovers.
+
+**Limitations of the unofficial integration.** `notebooklm-py` is an
+unofficial, community-maintained automation of NotebookLM's private web API
+— it is **not affiliated with or endorsed by Google**. Google can change its
+pages or rate-limit sign-ins at any time, which can break or slow the flow
+independently of this app; the CLI is version-pinned to keep behavior stable.
+Sessions expire server-side; the app's "session expired" notices and the
+reconnect flow are the intended recovery. Do not report Google-account
+problems to this project's issue tracker.
 
 ## Privacy (what actually leaves your computer)
 
@@ -152,7 +259,13 @@ If a session expires, the app tells you and offers the same connect flow again.
 | Upload rejected: too large | Raise `MAX_UPLOAD_MB` in `.env` (see Configuration) |
 | Port 8000 already in use | Set another port: Windows `set RUN_PORT=8010` then `run.bat`; Linux `RUN_PORT=8010 ./run.sh` |
 | NotebookLM says "Not connected" | Open Settings and press "Connect account", or run `notebooklm login` once in a terminal |
-| NotebookLM login window never opens / browser error | The login browser downloads once: run `.venv/bin/python -m playwright install chromium` (Windows: `.venv\Scripts\python.exe -m playwright install chromium`) |
+| NotebookLM login window never opens / browser error | Nemo-Note signs in with a system browser — install Google Chrome or Microsoft Edge. Only the explicit `NOTEBOOKLM_LOGIN_BROWSER=chromium` opt-in downloads a browser: run `.venv/bin/python -m playwright install chromium` (Windows: `.venv\Scripts\python.exe -m playwright install chromium`) |
+| NotebookLM sign-in page never loads / login times out | Usually proxy/VPN: the sign-in browser uses your OS proxy settings, not `HTTP_PROXY` env vars. Use a system/TUN-mode VPN or configure the OS proxy (see "NotebookLM: how login works, network, proxy and VPN") |
+| NotebookLM says "No Google session was found in the selected browser" | Sign in to Google in that browser (open notebooklm.google.com there), then retry. On Windows, Chrome/Edge cookie stores cannot be read by external tools — use Firefox as the import source, or the Chrome/Edge sign-in window. If the browser is open, close it when told the database is locked |
+| NotebookLM says "403 Forbidden" / Google refused the request | Your network route works, but Google is blocking or security-checking it — usually a flagged VPN/proxy exit IP, a regional block, or an unusual-traffic check. Try a different VPN server or system/TUN mode, wait a while, and send again; if it persists, reconnect your account (Settings → Connect). Nemo-Note never retries this automatically, and your transcripts are saved locally regardless |
+| NotebookLM says Google blocked the sign-in (CAPTCHA / unusual traffic) | A Google-side security check. Nemo-Note never retries automatically — wait a while and try again later, possibly from a different network |
+| NotebookLM says "profile is still locked" | A previous sign-in window is still around: close leftover Nemo-Note/Chromium windows and retry, or restart the app (this closes leftover sign-in processes) |
+| NotebookLM says "session could not be verified" | The sign-in finished but the check could not run (often network). Open Settings → "Test connection" to re-check; only reconnect if it still fails |
 | NotebookLM session expired | Settings -> test connection -> follow the reconnect flow |
 | Transcript text looks wrong | The model is trained on colloquial Persian and may miss technical terms; recordings with a closer mic and less background noise help |
 | App is slow | Close heavy applications; the model already uses the fast int8 path. You can also lower `ASR_WINDOW_SECONDS` |
@@ -177,7 +290,11 @@ Copy `.env.example` to `.env` and edit, or set variables in your shell.
 | `MAX_UPLOAD_MB` | `500` | largest accepted recording |
 | `ASR_NUM_THREADS` | `min(4, cores)` | CPU threads for the model |
 | `ASR_WINDOW_SECONDS` | `45` | length of each decode window |
-| `NOTEBOOKLM_MODE` | `auto` | `auto` = sync automatically, `off` = never sync, `source` = sync but never create notebooks |
+| `NOTEBOOKLM_MODE` | `off` | Default: no automatic syncing — every upload is an explicit "Send to NotebookLM" action. `auto` = sync automatically (create a notebook per lecture if none active); `source` = sync to the current notebook only. Both are opt-in via Settings |
+| `NOTEBOOKLM_LOGIN_TIMEOUT` | `300` | seconds the CLI waits for the Google sign-in to finish in the browser window |
+| `NOTEBOOKLM_LOGIN_GRACE` | `120` | extra seconds the app lets the sign-in process live after the timeout above (session saving, post-login steps). Raise only on very slow networks |
+| `NOTEBOOKLM_LOGIN_BROWSER` | (empty = auto) | Sign-in mechanism. Empty = auto: Chrome/Edge sign-in window if installed, otherwise import the Google session from another installed browser (Firefox, Brave, …). `chromium` opts in to the bundled browser (~150 MB once); `chrome`/`msedge` force a window; `firefox`/`brave`/`edge`/`safari`/… import that browser's session |
+| `NOTEBOOKLM_AUTH_CHECK_TIMEOUT` | `60` | seconds for `notebooklm auth check` subprocess calls (status banner, post-login verification, test connection) |
 | `OUTPUT_DIR` | `output` | where transcripts are saved |
 
 The Settings panel in the app also lets you change the sync mode and notebook

@@ -31,7 +31,6 @@ class Meta:
     source_name: str
     duration_sec: float
     created_at: datetime = field(default_factory=datetime.now)
-    model: str = "Shenava-Koochik v1.5 (sherpa-onnx)"
     extra: dict = field(default_factory=dict)
 
 
@@ -113,10 +112,6 @@ def _header_lines(meta: Meta) -> list[str]:
         f"Source: {meta.source_name}",
         f"Duration: {format_clock(meta.duration_sec, hours=True)}",
         f"Date: {meta.created_at.strftime('%Y-%m-%d %H:%M')}",
-        (
-            "Note: this transcript was generated automatically from class audio with the "
-            "Shenava-Koochik v1.5 speech model. Minor recognition errors are possible."
-        ),
     ]
 
 
@@ -140,7 +135,6 @@ def transcript_md(paragraphs: Sequence[Paragraph], meta: Meta) -> str:
     out.append(f"| Source | `{meta.source_name}` |")
     out.append(f"| Duration | {format_clock(meta.duration_sec, hours=True)} |")
     out.append(f"| Date | {meta.created_at.strftime('%Y-%m-%d %H:%M')} |")
-    out.append(f"| Model | {meta.model} |")
     out.append("")
     out.append("---")
     out.append("")
@@ -218,7 +212,6 @@ def transcript_json(
             "source_name": meta.source_name,
             "duration_sec": round(meta.duration_sec, 2),
             "created_at": meta.created_at.isoformat(timespec="seconds"),
-            "model": meta.model,
             **meta.extra,
         },
         "stats": stats or {},

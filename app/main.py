@@ -64,6 +64,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        logger.info("Shutting down: stopping login process (if any) ...")
+        # Kill an in-flight sign-in (CLI + its browser) so nothing is orphaned
+        # and can hold the sign-in profile locked after the restart.
+        LOGIN.cancel()
         logger.info("Shutting down: stopping job worker ...")
         store.stop()
         app.state.store = None

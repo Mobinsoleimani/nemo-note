@@ -76,11 +76,14 @@ def test_job_end_to_end():
         _make_wav(wav_path)
 
         store = JobStore(FakeASR(), output_dir=out / "jobs")
+        # Submit BEFORE starting the worker: the fake ASR finishes in
+        # microseconds, so asserting "queued" after start() is a race that
+        # flakes under load. With the worker stopped, "queued" is exact.
+        with open(wav_path, "rb") as fh:
+            job = store.submit("lecture.wav", fh)
+        assert job.status == "queued"
         store.start()
         try:
-            with open(wav_path, "rb") as fh:
-                job = store.submit("lecture.wav", fh)
-            assert job.status == "queued"
             job = _wait(store, job)
 
             assert job.status == DONE, job.error

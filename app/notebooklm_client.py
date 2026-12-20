@@ -18,11 +18,202 @@ _CLI_CANDIDATES = (
 
 
 class NotebookLMError(RuntimeError):
-    """Raised when the notebooklm CLI fails or is not authenticated."""
+    """Raised when the notebooklm CLI fails or is not authenticated.
+
+    ``kind`` classifies the failure so callers can tell the student what to
+    do: "auth" (sign-in required), "network"/"proxy" (connectivity),
+    "browser" (login browser problem), "timeout" (CLI took too long),
+    "unknown". Subclasses set it; the classifier below fills the base class.
+    """
+
+    kind = "unknown"
 
 
 class NotebookLMAuthError(NotebookLMError):
     """Raised specifically when the CLI exists but the user is not logged in."""
+
+    kind = "auth"
+
+
+class NotebookLMNetworkError(NotebookLMError):
+    """The CLI could not reach NotebookLM (DNS/TCP/TLS/rate-limit class)."""
+
+    kind = "network"
+
+
+class NotebookLMBlockedError(NotebookLMNetworkError):
+    """Google refused the request (e.g. HTTP 403) — network path blocked/flagged
+    or a Google security check. Never retried automatically."""
+
+    kind = "access"
+
+
+class NotebookLMProxyError(NotebookLMNetworkError):
+    """A misconfigured proxy (e.g. SOCKS without the socksio package)."""
+
+    kind = "proxy"
+
+
+class NotebookLMTimeoutError(NotebookLMError):
+    """A CLI subprocess exceeded its allotted wall-clock budget."""
+
+    kind = "timeout"
+
+
+class NotebookLMBrowserError(NotebookLMError):
+    """The login/sign-in browser itself failed (launch, install, profile)."""
+
+    kind = "browser"
+
+
+# --- failure classification -------------------------------------------------
+# Markers are matched against the CLI's combined stderr/stdout on a non-zero
+# exit. They are deliberately conservative: a generic connectivity problem must
+# never be reported as an expired authentication (and vice versa). The CLI
+# labels its own errors ("Authentication error: …"/"NETWORK_ERROR", …), and
+# those labels plus the phrasings the CLI/fake-CLI use for auth are matched
+# here. Bare substrings that also occur in network/proxy help text (e.g.
+# "notebooklm login", "proxy") are NOT used on their own.
+_AUTH_MARKERS = (
+    "authentication error",
+    "auth_error",
+    "not logged in",
+    "not authenticated",
+    "auth_required",
+    "auth not found",
+    "login required",
+    "run 'notebooklm login' to re-authenticate",
+    "notebooklm login to authenticate",
+    "no saved notebooklm session",
+    "401 unauthorized",
+    "client error '401",
+    "unauthorized",
+)
+# Google refused the request outright (HTTP 403 class). Distinct from a
+# connectivity failure: the route worked, but Google says no — usually a
+# blocked/flagged VPN or proxy exit IP, a regional block, or a security
+# check. Retrying the identical request immediately is pointless.
+_BLOCKED_MARKERS = (
+    "403 forbidden",
+    "client error '403",
+    "http status 403",
+    "status code 403",
+    "forbidden",
+)
+_PROXY_MARKERS = (
+    "socksio",
+    "proxyerror",
+    "proxy error",
+    "proxyauthenticationrequired",
+    "proxy authentication required",
+    "tunnel connection failed",
+    "tunnel connection refused",
+    "unable to connect to proxy",
+    "failed to connect to proxy",
+    "cannot connect to proxy",
+    " 407 ",
+)
+_BROWSER_MARKERS = (
+    "playwright",
+    "chromium",
+    "chrome-headless-shell",
+    "headless shell",
+    "executable doesn't exist",
+    "browser was not installed",
+    "failed to launch",
+    "browser profile",
+    "singletonlock",
+)
+_NETWORK_MARKERS = (
+    "network error",
+    "network_error",
+    "err_connection",
+    "err_name_not_resolved",
+    "err_network_changed",
+    "err_internet_disconnected",
+    "err_certificate",
+    "err_ssl",
+    "err_too_many_redirects",
+    "connecterror",
+    "connect error",
+    "connection refused",
+    "connection reset",
+    "connection aborted",
+    "connection closed",
+    "name resolution",
+    "getaddrinfo",
+    "failed to connect",
+    "could not reach",
+    "network is unreachable",
+    "certificate verify failed",
+    "ssl:",
+    "timed out",
+    "rate limited",
+    "rate limit",
+    "429",
+    "too many requests",
+    "500 internal",
+    "internal server error",
+    "502 bad gateway",
+    "bad gateway",
+    "503 service unavailable",
+    "service unavailable",
+    "504 gateway",
+    "gateway timeout",
+    "gateway time-out",
+)
+
+
+def _classify_failure(message: str) -> str:
+    """Return one of: auth, access, proxy, browser, network, unknown."""
+    lowered = (message or "").lower()
+    if any(marker in lowered for marker in _AUTH_MARKERS):
+        return "auth"
+    if any(marker in lowered for marker in _BLOCKED_MARKERS):
+        return "access"
+    if any(marker in lowered for marker in _PROXY_MARKERS):
+        return "proxy"
+    if any(marker in lowered for marker in _BROWSER_MARKERS):
+        return "browser"
+    if any(marker in lowered for marker in _NETWORK_MARKERS):
+        return "network"
+    return "unknown"
+
+
+def _raise_classified(args: Sequence[str], message: str) -> None:
+    kind = _classify_failure(message)
+    detail = f"notebooklm {' '.join(args)} failed: {message}"
+    if kind == "auth":
+        raise NotebookLMAuthError(
+            f"Not logged in. Run first: {find_cli() or 'notebooklm'} login"
+        )
+    if kind == "access":
+        raise NotebookLMBlockedError(
+            f"{detail}\n"
+            "Google refused this request (HTTP 403 class): the network route "
+            "worked, but Google is blocking or security-checking it — usually a "
+            "flagged VPN/proxy exit IP, a regional block, or an unusual-traffic "
+            "check. Nemo-Note will NOT retry automatically. Try a different VPN "
+            "server or system/TUN mode, wait a while, and try again; if it "
+            "persists, reconnect your account in Settings (the saved session "
+            "may be stale). Your transcripts are saved locally either way."
+        )
+    if kind == "proxy":
+        raise NotebookLMProxyError(
+            f"{detail}\n"
+            "This looks like a proxy misconfiguration. Check HTTP_PROXY/HTTPS_PROXY/"
+            "ALL_PROXY (a socks5:// proxy needs the 'socksio' package), or unset them."
+        )
+    if kind == "network":
+        raise NotebookLMNetworkError(
+            f"{detail}\n"
+            "This is a network/proxy problem, not an expired sign-in — your saved "
+            "session may still be valid. Check the connection and try again."
+        )
+    if kind == "browser":
+        raise NotebookLMBrowserError(detail)
+    raise NotebookLMError(detail)
+
 
 
 def find_cli() -> Optional[str]:
@@ -56,25 +247,13 @@ def _run(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise NotebookLMError(f"notebooklm timed out after {timeout}s: {' '.join(args)}") from exc
+        raise NotebookLMTimeoutError(f"notebooklm timed out after {timeout}s: {' '.join(args)}") from exc
 
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()
     if check and proc.returncode != 0:
         message = err or out or f"exit code {proc.returncode}"
-        lowered = message.lower()
-        auth_markers = (
-            "auth_required",
-            "not authenticated",
-            "not logged in",
-            "auth not found",
-            "notebooklm login",
-        )
-        if any(marker in lowered for marker in auth_markers):
-            raise NotebookLMAuthError(
-                f"Not logged in. Run first: {find_cli() or 'notebooklm'} login"
-            )
-        raise NotebookLMError(f"notebooklm {' '.join(args)} failed: {message}")
+        _raise_classified(args, message)
     return out
 
 
@@ -201,11 +380,16 @@ class NotebookLM:
                 "ok": False, "account": None, "cli_found": False,
                 "detail": "notebooklm CLI not found (install requirements-notebooklm.txt)",
             }
+        from . import config
+
         args = ["auth", "check"]
         if test:
-            args.append("--test")
+            # --passive (notebooklm-py 0.8.4) makes the token test strictly
+            # read-only: it never runs a refresh command, rotates cookies, or
+            # writes storage — exactly what an unattended health check wants.
+            args += ["--test", "--passive"]
         args.append("--json")
-        out = _run(*args, check=False, timeout=60.0)
+        out = _run(*args, check=False, timeout=config.NOTEBOOKLM_AUTH_CHECK_TIMEOUT)
         data = _parse_json(out)
         if isinstance(data, dict) and "status" in data:
             status = str(data.get("status", "")).lower()

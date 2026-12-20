@@ -156,6 +156,18 @@ function openConnect() {
     toast("You are already connected to NotebookLM.");
     return;
   }
+  if (state.nlm && state.nlm.login && state.nlm.login.state === "running") {
+    // A sign-in is already in progress (possibly started before a page
+    // reload): show the waiting panel and keep watching it instead of
+    // starting a duplicate attempt.
+    showConnectPanel("connect-waiting");
+    if (state.nlm.login.message) {
+      $("connect-waiting-text").textContent = state.nlm.login.message;
+    }
+    openModal("connect-modal");
+    if (!state.loginPoll) startLoginPolling();
+    return;
+  }
   $("connect-email-error").classList.add("hidden");
   showConnectPanel("connect-form");
   openModal("connect-modal");
@@ -180,41 +192,69 @@ async function startConnect() {
     startLoginPolling();
   } catch (e) {
     toast(e.message, "red");
+    // If the server says a login is already running (e.g. a duplicate click
+    // or an attempt started from another tab), watch that one instead.
+    try {
+      const st = await api("/api/notebooklm/login/status");
+      if (st.login && st.login.state === "running") {
+        showConnectPanel("connect-waiting");
+        if (st.login.message) $("connect-waiting-text").textContent = st.login.message;
+        if (!state.loginPoll) startLoginPolling();
+      }
+    } catch (e2) { /* ignore — the toast above already explains */ }
   } finally {
     btn.disabled = false;
   }
 }
 
+/* Login status polling with bounded exponential backoff and automatic
+   recovery. Polling NEVER stops permanently on transient errors: it backs
+   off (2s → 4s → 8s → 16s → 30s cap) and returns to full speed after a
+   successful poll. The sign-in itself happens in a separate browser window
+   and may well succeed while the page temporarily loses the local server. */
+const LOGIN_POLL_BASE_MS = 2000;
+const LOGIN_POLL_MAX_MS = 30000;
+
+function loginPollDelay(failures) {
+  const exp = LOGIN_POLL_BASE_MS * Math.pow(2, Math.min(failures - 1, 4));
+  return Math.min(exp, LOGIN_POLL_MAX_MS);
+}
+
+function scheduleLoginPoll(delayMs) {
+  clearTimeout(state.loginPoll);
+  state.loginPoll = setTimeout(pollLogin, delayMs);
+}
+
 function startLoginPolling() {
-  clearInterval(state.loginPoll);
   state.loginFailures = 0;
-  state.loginPoll = setInterval(pollLogin, 2000);
+  scheduleLoginPoll(LOGIN_POLL_BASE_MS);
 }
 
 async function pollLogin() {
+  state.loginPoll = null;
   let data;
   try {
     data = await api("/api/notebooklm/login/status");
     state.loginFailures = 0;
   } catch (e) {
-    // Surface repeated poll failures instead of spinning forever.
+    // Transient local-server/network problem: back off and retry.
     state.loginFailures = (state.loginFailures || 0) + 1;
-    if (state.loginFailures >= 3) {
-      clearInterval(state.loginPoll);
-      state.loginPoll = null;
-      $("connect-result-text").textContent =
-        e.message + " (The sign-in may still be running; check your browser.)";
-      showConnectPanel("connect-result");
+    const delay = loginPollDelay(state.loginFailures);
+    const txt = $("connect-waiting-text");
+    if (txt) {
+      txt.textContent =
+        `Can't reach the local server — retrying in ${Math.round(delay / 1000)}s ` +
+        `(attempt ${state.loginFailures}). The sign-in window may still be open in your browser.`;
     }
+    scheduleLoginPoll(delay);
     return;
   }
   const login = data.login || {};
   if (login.state === "running") {
     if (login.message) $("connect-waiting-text").textContent = login.message;
+    scheduleLoginPoll(LOGIN_POLL_BASE_MS);
     return;
   }
-  clearInterval(state.loginPoll);
-  state.loginPoll = null;
   const textEl = $("connect-result-text");
   if (login.state === "success") {
     textEl.textContent = "You are now connected to NotebookLM." +
@@ -222,6 +262,10 @@ async function pollLogin() {
     toast("NotebookLM connected.", "green");
   } else if (login.state === "cancelled") {
     textEl.textContent = "Sign-in was cancelled. You can try again at any time.";
+  } else if (login.state === "unverified") {
+    textEl.textContent =
+      (login.message || "Sign-in finished but the session could not be verified.") +
+      ' Open Settings and press "Test connection" to re-check.';
   } else {
     // failed / timeout: show the reason the backend captured (no stack traces)
     textEl.textContent = (login.message || "Sign-in failed.") + " You can retry below.";
@@ -234,7 +278,7 @@ async function cancelConnect() {
   try {
     await postJson("/api/notebooklm/login/cancel");
   } catch (e) { /* best effort */ }
-  clearInterval(state.loginPoll);
+  clearTimeout(state.loginPoll);
   state.loginPoll = null;
   showConnectPanel("connect-form");
 }
@@ -283,7 +327,7 @@ function renderNlmSettings(nlm) {
   $("btn-notebooks-refresh").disabled = !connected;
   $("btn-nlm-test").disabled = !connected;
   $("btn-nlm-connect").textContent = connected ? "Reconnect / switch account" : "Connect account";
-  $("autosync-toggle").checked = (nlm.mode || "auto") !== "off";
+  $("autosync-toggle").checked = (nlm.mode || "off") !== "off";
   $("autosync-toggle").disabled = !nlm.cli_found;
 }
 
@@ -770,6 +814,15 @@ async function init() {
     $("dz-hint").textContent = "Could not load configuration.";
   }
   await refreshNlmStatus();
+  // Resume watching a sign-in that is still running (e.g. the page was
+  // reloaded mid-login) so its result is shown without starting a new one.
+  if (state.nlm && state.nlm.login && state.nlm.login.state === "running") {
+    showConnectPanel("connect-waiting");
+    if (state.nlm.login.message) {
+      $("connect-waiting-text").textContent = state.nlm.login.message;
+    }
+    startLoginPolling();
+  }
   loadHistory();
   bindUpload();
   bindActions();

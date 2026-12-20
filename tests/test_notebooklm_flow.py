@@ -200,7 +200,7 @@ def test_login_without_cli_reports_clearly():
 
 def test_settings_precedence_and_validation():
     with FakeCLIEnv():
-        assert user_settings.effective_mode() == "auto"  # config default
+        assert user_settings.effective_mode() == "off"  # config default: explicit consent per upload
         user_settings.save(notebooklm_mode="off")
         assert user_settings.effective_mode() == "off"
         user_settings.save(notebook_id="nb-9")
@@ -210,8 +210,10 @@ def test_settings_precedence_and_validation():
             assert False, "should have raised"
         except ValueError:
             pass
+        user_settings.save(notebooklm_mode="auto")
+        assert user_settings.effective_mode() == "auto"  # saved setting wins over the default
         user_settings.save(notebooklm_mode=None, notebook_id=None)
-        assert user_settings.effective_mode() == "auto"
+        assert user_settings.effective_mode() == "off"   # falls back to the config default
 
 
 def test_push_respects_mode_off_but_manual_push_forces():
@@ -241,6 +243,9 @@ def test_push_respects_mode_off_but_manual_push_forces():
 
 def test_push_when_not_connected_fails_gracefully():
     with FakeCLIEnv():  # unauthenticated
+        # Sync is off by default (explicit consent per upload); this test
+        # exercises the push path, so opt in to syncing explicitly.
+        user_settings.save(notebooklm_mode="auto")
         with tempfile.TemporaryDirectory() as td:
             out = Path(td)
             wav_path = out / "a.wav"

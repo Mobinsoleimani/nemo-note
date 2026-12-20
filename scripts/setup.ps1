@@ -134,11 +134,12 @@ try {
             Warn "NotebookLM extras failed - the app still works; NotebookLM sync will be disabled."
         } else {
             Ok "NotebookLM CLI installed."
-            Step "Preparing the browser for NotebookLM login (one-time download)..."
-            & $Vpy -m playwright install chromium
-            if ($LASTEXITCODE -ne 0) {
-                Warn "Could not pre-install chromium; it will be fetched on first login if needed."
-            }
+            # Sign-in uses a browser already on the student's system: a
+            # Chrome/Edge sign-in window, or — for any other installed browser
+            # (Firefox, Brave, ...) — a one-time local import of that browser's
+            # Google session. No browser is ever downloaded unless the student
+            # explicitly opts in (NOTEBOOKLM_LOGIN_BROWSER=chromium).
+            Ok "Sign-in will use a browser already on this computer — no extra download needed."
         }
     } else {
         Warn "Skipping NotebookLM extras (-NoNotebookLM). Transcription works fully without it."

@@ -24,8 +24,10 @@ from . import config
 from .audio_io import ensure_target_rate, load_audio
 from .notebooklm_client import (
     NotebookLM,
+    NotebookLMBlockedError,
     NotebookLMError,
     NotebookLMAuthError,
+    NotebookLMNetworkError,
     find_cli,
 )
 from .transcript import Meta, build_paragraphs, save_outputs
@@ -334,6 +336,27 @@ class JobStore:
             self._set(job, nlm_state=NLM_FAILED, nlm_message=(
                 "Not connected to NotebookLM (or the session expired). "
                 "Use 'Connect account' in Settings, then send again."
+            ))
+        except NotebookLMBlockedError:
+            # Google refused the request (403 class): network path blocked or
+            # flagged, or a security check. Never auto-retried.
+            logger.info("job %s NotebookLM request refused (403 class)", job.id)
+            self._set(job, nlm_state=NLM_FAILED, nlm_message=(
+                "Google refused the NotebookLM request (HTTP 403) — your network "
+                "path is blocked or flagged (VPN/proxy exit), or a Google "
+                "security check triggered. Nemo-Note will not retry automatically. "
+                "Try a different VPN server or system/TUN mode, wait a while, and "
+                "send again. If it persists, reconnect your account in Settings "
+                "(the saved session may be stale). Your transcript is saved "
+                "locally either way."
+            ))
+        except NotebookLMNetworkError as exc:
+            # Connectivity problem — do NOT tell the student their sign-in
+            # expired; the saved session may be perfectly valid.
+            logger.info("job %s NotebookLM sync unreachable: %s", job.id, exc)
+            self._set(job, nlm_state=NLM_FAILED, nlm_message=(
+                "Could not reach NotebookLM (network or proxy problem). "
+                "Your session may still be valid — check the connection and send again."
             ))
         except NotebookLMError as exc:
             self._set(job, nlm_state=NLM_FAILED, nlm_message=str(exc))

@@ -50,8 +50,12 @@ if [[ "${1:-}" != "--no-notebooklm" ]]; then
   echo "==> Installing NotebookLM extras (optional; skip with --no-notebooklm) ..."
   "$VPY" -m pip install -r requirements-notebooklm.txt \
     || echo "  [!] NotebookLM extras failed — the app still works; sync will be disabled."
-  "$VPY" -m playwright install chromium >/dev/null 2>&1 \
-    || echo "  [!] Could not pre-install chromium; it will be fetched on first login if needed."
+  # Sign-in uses a browser already on the student's system: a Chrome/Edge
+  # sign-in window, or — for any other installed browser (Firefox, Brave,
+  # ...) — a one-time local import of that browser's Google session. No
+  # browser is ever downloaded unless explicitly opted in
+  # (NOTEBOOKLM_LOGIN_BROWSER=chromium).
+  echo "  NotebookLM sign-in will use a browser already on this computer — no extra download needed."
 fi
 
 echo "==> Downloading Shenava ASR model (~140 MB) ..."

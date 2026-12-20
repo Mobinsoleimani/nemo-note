@@ -39,6 +39,9 @@ def _reset_login():
     LOGIN.message = ""
     LOGIN.account = None
     LOGIN._proc = None
+    # Bump the epoch so any watcher thread still winding down from a previous
+    # test is inert (it can no longer match the current epoch).
+    LOGIN._epoch += 1
 
 
 def _wait_login(client, expected, timeout=15.0):
