@@ -1,4 +1,4 @@
-/* Nemo-Note student UI — vanilla JS, no build step, works offline. */
+/* Nemo-Note student UI -- vanilla JS, no build step, works offline. */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -31,7 +31,7 @@ const state = {
 
 /* --------------------------------------------------------------- helpers */
 function fmtDuration(sec) {
-  if (sec == null) return "—";
+  if (sec == null) return "--";
   sec = Math.round(sec);
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -41,7 +41,7 @@ function fmtDuration(sec) {
 }
 
 function fmtDateTime(ts) {
-  if (!ts) return "—";
+  if (!ts) return "--";
   return new Date(ts * 1000).toLocaleString();
 }
 
@@ -68,12 +68,12 @@ async function rawFetch(path, options = {}, timeoutMs = 20000) {
   } catch (e) {
     if (e && e.name === "AbortError") {
       throw new AppError(
-        "The request timed out. The local server may be busy — please try again.",
+        "The request timed out. The local server may be busy -- please try again.",
         "timeout"
       );
     }
     // TypeError (Firefox: "NetworkError when attempting to fetch resource."),
-    // connection refused, DNS failures, etc. — all mean: server unreachable.
+    // connection refused, DNS failures, etc. -- all mean: server unreachable.
     throw new AppError(SERVER_DOWN_MSG, "network");
   } finally {
     clearTimeout(timer);
@@ -188,7 +188,7 @@ async function startConnect() {
     await postJson("/api/notebooklm/login", { email }, 30000);
     showConnectPanel("connect-waiting");
     $("connect-waiting-text").textContent =
-      "A browser window was opened — complete the Google sign-in there, then return to this page.";
+      "A browser window was opened -- complete the Google sign-in there, then return to this page.";
     startLoginPolling();
   } catch (e) {
     toast(e.message, "red");
@@ -201,7 +201,7 @@ async function startConnect() {
         if (st.login.message) $("connect-waiting-text").textContent = st.login.message;
         if (!state.loginPoll) startLoginPolling();
       }
-    } catch (e2) { /* ignore — the toast above already explains */ }
+    } catch (e2) { /* ignore -- the toast above already explains */ }
   } finally {
     btn.disabled = false;
   }
@@ -209,7 +209,7 @@ async function startConnect() {
 
 /* Login status polling with bounded exponential backoff and automatic
    recovery. Polling NEVER stops permanently on transient errors: it backs
-   off (2s → 4s → 8s → 16s → 30s cap) and returns to full speed after a
+   off (2s -> 4s -> 8s -> 16s -> 30s cap) and returns to full speed after a
    successful poll. The sign-in itself happens in a separate browser window
    and may well succeed while the page temporarily loses the local server. */
 const LOGIN_POLL_BASE_MS = 2000;
@@ -243,7 +243,7 @@ async function pollLogin() {
     const txt = $("connect-waiting-text");
     if (txt) {
       txt.textContent =
-        `Can't reach the local server — retrying in ${Math.round(delay / 1000)}s ` +
+        `Can't reach the local server -- retrying in ${Math.round(delay / 1000)}s ` +
         `(attempt ${state.loginFailures}). The sign-in window may still be open in your browser.`;
     }
     scheduleLoginPoll(delay);
@@ -287,7 +287,7 @@ async function declineConnect() {
   closeModal("connect-modal");
   try {
     await postJson("/api/notebooklm/settings", { mode: "off" });
-    toast("Continuing without NotebookLM. Automatic syncing is turned off — you can enable it in Settings anytime.");
+    toast("Continuing without NotebookLM. Automatic syncing is turned off -- you can enable it in Settings anytime.");
   } catch (e) {
     toast("Continuing without NotebookLM.");
   }
@@ -316,7 +316,7 @@ function renderNlmSettings(nlm) {
     account.textContent = nlm.account || "";
   } else if (nlm.login && nlm.login.state === "running") {
     dot.className = "dot dot-blue";
-    text.textContent = "Sign-in in progress…";
+    text.textContent = "Sign-in in progress...";
   } else {
     dot.className = "dot dot-amber";
     text.textContent = nlm.detail || "Not connected.";
@@ -342,7 +342,7 @@ async function loadNotebooks() {
       select.disabled = true;
       return;
     }
-    select.appendChild(new Option("— No selection (create a notebook per lecture) —", ""));
+    select.appendChild(new Option("-- No selection (create a notebook per lecture) --", ""));
     for (const nb of data.notebooks || []) {
       select.appendChild(new Option(nb.title, nb.id));
     }
@@ -354,7 +354,7 @@ async function loadNotebooks() {
 }
 
 async function testConnection() {
-  toast("Checking the connection…");
+  toast("Checking the connection...");
   try {
     const res = await postJson("/api/notebooklm/test", {}, 90000);
     if (res.ok) toast("Connection verified." + (res.account ? ` Account: ${res.account}` : ""), "green");
@@ -427,7 +427,7 @@ function uploadFile(file) {
   const status = $("upload-status");
   wrap.classList.remove("hidden");
   bar.style.width = "0%";
-  status.textContent = `Uploading "${file.name}"…`;
+  status.textContent = `Uploading "${file.name}"...`;
 
   const form = new FormData();
   form.append("file", file);
@@ -438,7 +438,7 @@ function uploadFile(file) {
     if (e.lengthComputable) {
       const pct = Math.round((e.loaded / e.total) * 100);
       bar.style.width = pct + "%";
-      status.textContent = `Uploading… ${pct}%`;
+      status.textContent = `Uploading... ${pct}%`;
     }
   };
   xhr.onload = () => {
@@ -447,7 +447,7 @@ function uploadFile(file) {
     try { body = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
     if (xhr.status >= 200 && xhr.status < 300) {
       noteServerHealth(true);
-      toast("File received — transcription started.", "green");
+      toast("File received -- transcription started.", "green");
       startJob(body.id);
     } else if (xhr.status === 0) {
       noteServerHealth(false);
@@ -473,7 +473,7 @@ function startJob(jobId) {
   $("job-name").textContent = jobId;
   setBadge($("job-status"), "dot-blue", "Queued");
   $("job-bar").style.width = "2%";
-  $("job-stage").textContent = "Waiting in queue…";
+  $("job-stage").textContent = "Waiting in queue...";
   state.jobPollFailures = 0;
   pollJob(jobId);
   state.pollTimer = setInterval(() => pollJob(jobId), 1200);
@@ -534,19 +534,19 @@ function renderResult(job) {
 
   const speed = job.process_sec > 0 && job.duration_sec
     ? (job.duration_sec / job.process_sec).toFixed(1)
-    : "—";
+    : "--";
   $("result-stats").innerHTML = `
     <div class="stat">Audio length: <b>${fmtDuration(job.duration_sec)}</b></div>
     <div class="stat">Processing time: <b>${fmtDuration(job.process_sec)}</b></div>
-    <div class="stat">Speed: <b>${speed}×</b> real-time</div>
-    <div class="stat">Windows: <b>${job.window_count ?? "—"}</b></div>
+    <div class="stat">Speed: <b>${speed}x</b> real-time</div>
+    <div class="stat">Windows: <b>${job.window_count ?? "--"}</b></div>
   `;
 
   renderNlmLine(job);
 
   state.lastText = job.preview || "";
   $("result-preview").textContent = state.lastText
-    ? state.lastText + (job.preview.length >= 600 ? " …" : "")
+    ? state.lastText + (job.preview.length >= 600 ? " ..." : "")
     : "(No speech was detected in this recording.)";
 
   const files = job.files || {};
@@ -576,7 +576,7 @@ function renderNlmLine(job) {
     el.textContent = nlm.message || "Not sent to NotebookLM.";
   } else {
     el.className = "nlm-line nlm-off";
-    el.textContent = "NotebookLM status: waiting…";
+    el.textContent = "NotebookLM status: waiting...";
   }
 }
 
@@ -590,7 +590,7 @@ async function doPush() {
   if (!job) return;
   const btn = $("btn-nlm");
   btn.disabled = true;
-  showActionMsg("Sending to NotebookLM…");
+  showActionMsg("Sending to NotebookLM...");
   try {
     const updated = await postJson(`/api/jobs/${job.id}/notebooklm`, {}, 300000);
     state.currentJob = updated;
@@ -615,7 +615,7 @@ async function doNotes() {
   if (!job) return;
   const btn = $("btn-notes");
   btn.disabled = true;
-  showActionMsg("NotebookLM is writing your notes — this can take a minute.");
+  showActionMsg("NotebookLM is writing your notes -- this can take a minute.");
   try {
     const res = await postJson(`/api/jobs/${job.id}/notes`, {}, 300000);
     toast("Notes generated and saved in NotebookLM.", "green");
@@ -638,7 +638,7 @@ function bindActions() {
       await navigator.clipboard.writeText(state.lastText);
       toast("Text copied.", "green");
     } catch (e) {
-      toast("Copy failed — please select the text manually.", "red");
+      toast("Copy failed -- please select the text manually.", "red");
     }
   });
 
@@ -809,7 +809,7 @@ async function init() {
     state.config = await api("/api/config");
     const exts = state.config.supported_extensions.join(", ");
     $("dz-hint").textContent =
-      `Supported formats: ${exts} — up to ${state.config.max_upload_mb} MB`;
+      `Supported formats: ${exts} -- up to ${state.config.max_upload_mb} MB`;
   } catch (e) {
     $("dz-hint").textContent = "Could not load configuration.";
   }

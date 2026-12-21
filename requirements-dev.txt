@@ -1,2 +1,2 @@
-# Development extras (tests run without these — see tests/run_all.py).
+# Development extras (tests run without these - see tests/run_all.py).
 pytest>=8.0

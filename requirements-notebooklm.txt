@@ -1,12 +1,12 @@
 # Optional: NotebookLM integration (unofficial CLI + browser automation).
-# The app works fully without it — transcripts are still saved and downloadable;
+# The app works fully without it -- transcripts are still saved and downloadable;
 # only the automatic NotebookLM sync is disabled.
 #
 # The [browser] extra installs the Playwright library used to drive the
-# sign-in window (Google Chrome / Microsoft Edge channels — no Chromium
+# sign-in window (Google Chrome / Microsoft Edge channels -- no Chromium
 # download). The [cookies] extra installs the session importer used when the
 # student's browser is not Chrome/Edge (Firefox, Brave, Chromium, ...): Nemo-Note
-# then reads the Google session from that browser's local profile — one local
+# then reads the Google session from that browser's local profile -- one local
 # step, no login window, nothing uploaded. The browser must be signed in to
 # Google. Only users who explicitly set NOTEBOOKLM_LOGIN_BROWSER=chromium
 # download the bundled browser (~150 MB, once). Firefox is the recommended
@@ -16,6 +16,6 @@ notebooklm-py[browser,cookies]==0.8.4
 # SOCKS proxy support for the CLI's HTTP client (httpx). Without it, an
 # ALL_PROXY=socks5://... setting makes CLI network calls fail with a
 # "socksio is not installed" error. Note: the sign-in BROWSER never reads
-# HTTP(S)_PROXY env vars — it uses OS-level proxy settings. See the README
+# HTTP(S)_PROXY env vars -- it uses OS-level proxy settings. See the README
 # ("NotebookLM: network, proxy and VPN") for the full picture.
 socksio==1.0.0
