@@ -8,8 +8,9 @@ recording of your professor's lecture (45-60 minutes is normal), and it:
 1. Transcribes the speech to text **on your own computer** (no uploads, no cloud, no subscription).
 2. Produces **structured text**: paragraphs that follow the natural pauses of the lecture,
    plus timestamped files (TXT, Markdown, SRT subtitles, JSON).
-3. Optionally sends the transcript to **your own NotebookLM account**, so Google's
-   NotebookLM can build summaries, study guides, flashcards, and audio overviews for you.
+3. Builds **structured study notes** on the same computer — topics with
+   timestamps, definitions, key points, examples, formulas, and review
+   questions — exportable as Markdown, JSON, or a print-ready PDF page.
 
 The transcription model is **Shenava-Koochik v1.5** (Persian speech recognition,
 Apache-2.0), running locally through **sherpa-onnx** on the CPU. No GPU needed.
@@ -23,7 +24,8 @@ Apache-2.0), running locally through **sherpa-onnx** on the CPU. No GPU needed.
                                                                   v
  +------------------------------------------------------------------------+
  |  transcript.txt / .md / .srt / .json                                    |
- |  -> download them, and/or push to your NotebookLM -> notes & summaries  |
+ |  -> download them, or press "Study notes" for a local structured        |
+ |     study guide (Markdown / JSON / print-ready PDF page)                |
  +------------------------------------------------------------------------+
 ```
 
@@ -39,10 +41,10 @@ Apache-2.0), running locally through **sherpa-onnx** on the CPU. No GPU needed.
   never cuts through words.
 - **Structured output.** Paragraphs at natural pauses; downloadable as TXT,
   Markdown, SRT (subtitles), and JSON (with timestamps).
-- **Optional NotebookLM connection.** Guided, in-app connection flow. Your
-  Google password is never typed into this app and never stored by it.
-- **Works offline** after the one-time installation (except the optional
-  NotebookLM feature, which of course needs internet).
+- **Local study notes.** One click turns the transcript into a structured
+  study guide — fully offline, no account needed.
+- **Works offline** after the one-time installation (the optional LLM
+  enhancement stays off until you configure it).
 
 ## System requirements
 
@@ -95,158 +97,95 @@ To stop: press Ctrl+C in the terminal.
    - download buttons: **TXT**, **Markdown**, **SRT** (subtitles), **JSON**,
    - a **copy** button.
 4. Files are also saved on disk under the `output/` folder.
-5. With NotebookLM connected (see below), press **"Send to NotebookLM"** on
-   the finished job to send it — nothing is uploaded without that explicit
-   action. (You can opt in to automatic syncing in Settings; then transcripts
-   are sent automatically.) You can also use
-   "Generate notes with NotebookLM" to have NotebookLM write structured study
-   notes (summary, key topics, definitions, examples, review questions) —
-   in Persian — and save them as a note in your notebook.
+5. Press **"Study notes"** for a fully local study guide (see next section) —
+   no account, no internet needed.
 
-## Connecting NotebookLM (optional)
+## Structured study notes (local)
 
-NotebookLM is Google's free note-taking AI service. Nemo-Note does **not** need
-it — everything above works without it. If you want it:
+Finished jobs get a **Study notes** button that turns the transcript into a
+university-style study guide **on your own computer**:
 
-1. In the app, click the **NotebookLM badge** (top right) or the **Settings**
-   button.
-2. Press **Connect account**.
-3. A dialog explains the process. You may enter your Gmail address (it is only
-   checked for typos — never stored or sent anywhere), then press
-   **Connect my account**.
-4. A browser window opens with **Google's official sign-in page**. Choose your
-   Google account there and sign in directly with Google. This application
-   never sees or stores your Google password.
-5. When you finish in the browser, come back to Nemo-Note — it detects the
-   success automatically and verifies the session before enabling sync.
-6. In Settings you can also: test the connection, choose a default notebook
-   (or create one), turn automatic syncing on/off, reconnect when a session
-   expires, and disconnect (this only removes the saved session on your
-   computer; your Google account is untouched).
+- **What you get:** lecture info, introduction, learning objectives,
+  **topics and subtopics** with timestamps, definitions, key points, examples
+  from the lecture, formulas/equations (kept verbatim), important notes
+  (emphasis / exam-relevant *only when the lecture itself says so* / warnings
+  / distinctions), a summary, and review questions — every item tied back to
+  its place in the transcript.
+- **Pipeline:** transcript cleaning (punctuation, paragraph boundaries,
+  ASR stutters removed; numbers, equations, names and technical terms
+  preserved; uncertain sentences flagged, never rewritten) → topic
+  segmentation (silences + discourse cues; long lectures are split and
+  chunked with context carried across chunk boundaries) → grounded
+  generation. The **raw transcript is never modified** — it stays available
+  through the existing TXT/Markdown/SRT/JSON downloads.
+- **No LLM required.** The default "Basic" mode is deterministic and fully
+  offline: everything it shows is extracted or assembled from the transcript
+  itself (nothing is invented). Optional LLM enhancement (below) only
+  *enriches* explanations/questions and must label anything not supported by
+  the transcript with "Supplementary Explanation — Not explicitly stated in
+  the lecture."
+- **Editing:** the Edit button opens the notes JSON (the source of truth for
+  every export). Invalid edits are rejected with the exact problems; saving
+  keeps the edited version, and all downloads then serve the edited notes.
+  Regenerating replaces the notes and discards the old edited version (with
+  a confirmation).
+- **Exports:** **Markdown** (primary portable format), **JSON** (structured,
+  versioned schema `1.0`), and **PDF** — there is no bundled PDF engine, so
+  "Save as PDF" opens a styled, print-ready page (cover header, numbered
+  topic cards, colour-coded items, correct Persian RTL, page-break control,
+  no external resources): use your browser's Print → Save as PDF (enable
+  page numbers in the print dialog if you want them; uncheck "Headers and
+  footers" there so the page URL is not printed into the PDF).
+- **Timestamps** are shown as text next to every topic/item. The audio file
+  itself is deleted after transcription (existing behavior), so jumping back
+  into the audio is not possible from the notes view.
 
-If a session expires, the app tells you and offers the same connect flow again.
+### Optional LLM enhancement (offline-friendly, off by default)
 
-### NotebookLM: how login works, network, proxy and VPN
+Basic notes never call any network service. If you *want* AI-enriched
+explanations and questions, configure an OpenAI-compatible endpoint in
+`.env` — this covers **local** runners (Ollama `http://localhost:11434/v1`,
+LM Studio `http://localhost:1234/v1`) and cloud APIs alike:
 
-**How the sign-in works.** Pressing "Connect my account" starts the official
-`notebooklm login` process from the installed `notebooklm-py` CLI (pinned to
-0.8.4). It opens a real browser window on **Google's own sign-in page** — the
-app never sees, asks for, or stores your password. When Google reports the
-sign-in is complete, the CLI captures the resulting session and saves it
-itself (`~/.notebooklm/…/storage_state.json`), then exits. Nemo-Note then runs
-`notebooklm auth check` to **verify the saved session** before showing
-"connected"; an exit code alone is never treated as success.
+```
+NOTES_LLM_ENABLED=true
+NOTES_LLM_BASE_URL=http://localhost:11434/v1
+NOTES_LLM_MODEL=llama3.2
+# NOTES_LLM_API_KEY=...        # only needed by providers that require one
+# NOTES_LLM_TIMEOUT=120
+# NOTES_LANG=fa                # "" = auto-detect from the transcript
+```
 
-**Which browser?** Any browser you already have — Nemo-Note never downloads
-one unless you explicitly opt in. It picks the mechanism automatically:
+When enabled, generation runs in the background job queue (long lectures
+never block the UI), and **any provider problem — offline, slow, malformed
+output — falls back to the Basic notes automatically**; generation never
+fails because of the provider. The API key is never logged, and only the
+hostname of the endpoint is recorded in the notes metadata.
 
-1. **Google Chrome / Microsoft Edge installed** → a sign-in window opens in
-   that browser, using a dedicated CLI-managed profile under `~/.notebooklm/`
-   (not your personal browsing profile — your regular history, extensions,
-   and passwords are untouched).
-2. **Any other installed browser** (Firefox, Brave, Chromium, Vivaldi, Opera,
-   LibreWolf, Zen, Arc, Safari, ...) → Nemo-Note reads your Google session
-   directly from that browser's local profile — **no login window at all**.
-   Your browser just needs to be signed in to Google (notebooklm.google.com
-   or accounts.google.com). If the message says the browser's session
-   database is locked, close that browser completely and retry.
-3. **Nothing found** → Nemo-Note lists the options instead of downloading
-   anything.
+### Study notes vs raw transcript
 
-Notes:
-
-* The session import is performed by the official CLI
-  (`notebooklm login --browser-cookies`, `notebooklm-py[cookies]` extra): a
-  local read of the browser's own profile — nothing is uploaded, and the
-  resulting session stays on your computer (0600/0700 permissions).
-* **Windows + Chrome/Edge:** their cookie stores use App-Bound Encryption
-  that external tools cannot read. On Windows, prefer **Firefox** as the
-  import source (the CLI's own recommendation) — or use the Chrome/Edge
-  sign-in window, which works there.
-* **Bundled Chromium** (one-time ~150 MB download) is used only when you
-  explicitly set `NOTEBOOKLM_LOGIN_BROWSER=chromium`.
-* Force a specific mechanism with `NOTEBOOKLM_LOGIN_BROWSER`: window
-  channels `chromium` / `chrome` / `msedge`, or an import name such as
-  `firefox`, `brave`, `edge`, `safari`, `arc`, `vivaldi`, `opera`,
-  `librewolf`, `zen`, `chromium`, `opera-gx`, `ie`, `octo`.
-
-Two timeouts work together during sign-in:
-
-* `NOTEBOOKLM_LOGIN_TIMEOUT` (default 300 s) — how long the CLI waits for you
-  to finish the sign-in in the browser window.
-* `NOTEBOOKLM_LOGIN_GRACE` (default 120 s) — extra time the app gives the
-  login process *after* that, so it can capture cookies, write the session
-  file, and finish post-login steps. The app only kills the process after
-  this combined budget — and even then it first checks whether a valid
-  session was already saved, so a sign-in that finished at the last moment is
-  never discarded. If verification itself cannot run (e.g. the CLI is
-  temporarily unreachable), the attempt ends as "unverified" instead of a
-  false failure — use **Settings → Test connection** to re-check.
-
-**Network requirements.** Two different network paths are involved:
-
-1. **The sign-in browser window** must reach `accounts.google.com` and
-   `notebook.google.com`. It uses your **operating-system** proxy/VPN
-   settings. It does *not* reliably read `HTTP_PROXY`/`HTTPS_PROXY`
-   environment variables (this is Chromium/Chrome behavior, not an app
-   choice).
-2. **The CLI's API calls** (Python/httpx) *do* honor `HTTP_PROXY`,
-   `HTTPS_PROXY`, and `ALL_PROXY` environment variables. A `socks5://` proxy
-   additionally needs the `socksio` package (installed by
-   `requirements-notebooklm.txt`).
-
-Because of this split, a browser that cannot reach Google while your terminal
-can is the classic "login times out" symptom behind proxies/VPNs. Fixes, in
-order of preference:
-
-* Run your VPN/proxy client in **system/TUN mode** so all applications (the
-  browser included) are covered.
-* Or configure the **system proxy** in your OS network settings (Windows:
-  Settings → Network → Proxy; macOS: System Settings → Wi-Fi → Details →
-  Proxies; Linux: your desktop's network proxy settings).
-* When proxy environment variables are present, the connect dialog shows a
-  note about this (credentials are never displayed or logged).
-
-**Common timeout causes.** Slow access to Google; a sign-in that genuinely
-takes longer than the configured timeout (raise
-`NOTEBOOKLM_LOGIN_TIMEOUT`); proxy/VPN interference (see above); or — only if
-you explicitly opted in to the bundled Chromium — its one-time first-use
-download (the app detects this and tells you to retry). If Google answers
-with a CAPTCHA / "unusual traffic" / access-denied page, Nemo-Note says so
-explicitly and never retries automatically (retrying would only prolong the
-block) — wait a while and try again, possibly from a different network.
-
-**Safe retry and recovery.** Retrying is always safe: the app kills the whole
-sign-in process tree (including its browser window) on cancel, timeout, or
-app shutdown, so a previous attempt cannot block the next one. If you ever
-see a "profile is still locked" message, close any leftover sign-in windows
-and wait a few seconds; restarting the app also clears leftovers.
-
-**Limitations of the unofficial integration.** `notebooklm-py` is an
-unofficial, community-maintained automation of NotebookLM's private web API
-— it is **not affiliated with or endorsed by Google**. Google can change its
-pages or rate-limit sign-ins at any time, which can break or slow the flow
-independently of this app; the CLI is version-pinned to keep behavior stable.
-Sessions expire server-side; the app's "session expired" notices and the
-reconnect flow are the intended recovery. Do not report Google-account
-problems to this project's issue tracker.
+| | Raw transcript | Study notes (local) |
+|---|---|---|
+| Needs internet/account | No | **No** |
+| Who writes it | The ASR model | Deterministic extraction (+ optional local/cloud LLM) |
+| Where it lives | `output/<job>/transcript.*` | `output/<job>/notes/` |
+| Editable in Nemo-Note | No (never modified) | **Yes** (JSON editor) |
 
 ## Privacy (what actually leaves your computer)
 
 - **Transcription: nothing.** Audio and transcripts are processed and stored
   locally. The app code contains no network client; with the network cable
-  unplugged, everything except the optional NotebookLM feature keeps working
-  (verified by running the full pipeline inside an isolated network namespace).
+  unplugged, everything keeps working (verified by running the full pipeline
+  inside an isolated network namespace).
 - **Installation: one-time downloads.** The setup scripts download open-source
   packages and the ~140 MB speech model from public repositories.
-- **NotebookLM: only if you connect it.** The transcript file is uploaded from
-  your computer to **your own** NotebookLM account through your browser session.
-  Nobody else receives it. This is the only feature that uses the internet, and
-  it is off until you connect.
-- **Google authentication** happens on Google's own sign-in page in the browser.
-  Nemo-Note never asks for, sees, or stores your password.
-- Settings stored by the app: only your notebook choice and sync preference
-  (a small JSON file in `output/`). No personal data, no analytics, no telemetry.
+- **Study notes: nothing.** They are generated on your computer from the
+  transcript; nothing is uploaded.
+- **Optional LLM enhancement: only if you configure it.** If you set up a
+  provider via `NOTES_LLM_*` in `.env`, note text is sent only to that
+  provider of your choice (e.g. Ollama on your own machine). Off by default;
+  no provider configured means no network calls.
+- The app stores no personal data, no analytics, no telemetry.
 
 ## Troubleshooting
 
@@ -258,15 +197,6 @@ problems to this project's issue tracker.
 | M4A/MP4/WebM upload fails | Install ffmpeg: Windows `winget install ffmpeg`, macOS `brew install ffmpeg`, Debian/Ubuntu `sudo apt install ffmpeg` |
 | Upload rejected: too large | Raise `MAX_UPLOAD_MB` in `.env` (see Configuration) |
 | Port 8000 already in use | Set another port: Windows `set RUN_PORT=8010` then `run.bat`; Linux `RUN_PORT=8010 ./run.sh` |
-| NotebookLM says "Not connected" | Open Settings and press "Connect account", or run `notebooklm login` once in a terminal |
-| NotebookLM login window never opens / browser error | Nemo-Note signs in with a system browser — install Google Chrome or Microsoft Edge. Only the explicit `NOTEBOOKLM_LOGIN_BROWSER=chromium` opt-in downloads a browser: run `.venv/bin/python -m playwright install chromium` (Windows: `.venv\Scripts\python.exe -m playwright install chromium`) |
-| NotebookLM sign-in page never loads / login times out | Usually proxy/VPN: the sign-in browser uses your OS proxy settings, not `HTTP_PROXY` env vars. Use a system/TUN-mode VPN or configure the OS proxy (see "NotebookLM: how login works, network, proxy and VPN") |
-| NotebookLM says "No Google session was found in the selected browser" | Sign in to Google in that browser (open notebooklm.google.com there), then retry. On Windows, Chrome/Edge cookie stores cannot be read by external tools — use Firefox as the import source, or the Chrome/Edge sign-in window. If the browser is open, close it when told the database is locked |
-| NotebookLM says "403 Forbidden" / Google refused the request | Your network route works, but Google is blocking or security-checking it — usually a flagged VPN/proxy exit IP, a regional block, or an unusual-traffic check. Try a different VPN server or system/TUN mode, wait a while, and send again; if it persists, reconnect your account (Settings → Connect). Nemo-Note never retries this automatically, and your transcripts are saved locally regardless |
-| NotebookLM says Google blocked the sign-in (CAPTCHA / unusual traffic) | A Google-side security check. Nemo-Note never retries automatically — wait a while and try again later, possibly from a different network |
-| NotebookLM says "profile is still locked" | A previous sign-in window is still around: close leftover Nemo-Note/Chromium windows and retry, or restart the app (this closes leftover sign-in processes) |
-| NotebookLM says "session could not be verified" | The sign-in finished but the check could not run (often network). Open Settings → "Test connection" to re-check; only reconnect if it still fails |
-| NotebookLM session expired | Settings -> test connection -> follow the reconnect flow |
 | Transcript text looks wrong | The model is trained on colloquial Persian and may miss technical terms; recordings with a closer mic and less background noise help |
 | App is slow | Close heavy applications; the model already uses the fast int8 path. You can also lower `ASR_WINDOW_SECONDS` |
 
@@ -290,15 +220,13 @@ Copy `.env.example` to `.env` and edit, or set variables in your shell.
 | `MAX_UPLOAD_MB` | `500` | largest accepted recording |
 | `ASR_NUM_THREADS` | `min(4, cores)` | CPU threads for the model |
 | `ASR_WINDOW_SECONDS` | `45` | length of each decode window |
-| `NOTEBOOKLM_MODE` | `off` | Default: no automatic syncing — every upload is an explicit "Send to NotebookLM" action. `auto` = sync automatically (create a notebook per lecture if none active); `source` = sync to the current notebook only. Both are opt-in via Settings |
-| `NOTEBOOKLM_LOGIN_TIMEOUT` | `300` | seconds the CLI waits for the Google sign-in to finish in the browser window |
-| `NOTEBOOKLM_LOGIN_GRACE` | `120` | extra seconds the app lets the sign-in process live after the timeout above (session saving, post-login steps). Raise only on very slow networks |
-| `NOTEBOOKLM_LOGIN_BROWSER` | (empty = auto) | Sign-in mechanism. Empty = auto: Chrome/Edge sign-in window if installed, otherwise import the Google session from another installed browser (Firefox, Brave, …). `chromium` opts in to the bundled browser (~150 MB once); `chrome`/`msedge` force a window; `firefox`/`brave`/`edge`/`safari`/… import that browser's session |
-| `NOTEBOOKLM_AUTH_CHECK_TIMEOUT` | `60` | seconds for `notebooklm auth check` subprocess calls (status banner, post-login verification, test connection) |
+| `NOTES_LLM_ENABLED` | `false` | opt in to LLM-enriched study notes. Basic (deterministic, offline) notes are generated regardless; with this on, a configured provider enriches explanations/questions and any provider failure falls back to Basic |
+| `NOTES_LLM_BASE_URL` | (empty) | OpenAI-compatible endpoint, e.g. Ollama `http://localhost:11434/v1` or LM Studio `http://localhost:1234/v1` |
+| `NOTES_LLM_MODEL` | (empty) | model name your endpoint serves (e.g. `llama3.2`) |
+| `NOTES_LLM_API_KEY` | (empty) | only for providers that require a key; never logged |
+| `NOTES_LLM_TIMEOUT` | `120` | seconds per LLM request |
+| `NOTES_LANG` | (empty) | notes language: `fa`, `en`, or empty = auto-detect from the transcript |
 | `OUTPUT_DIR` | `output` | where transcripts are saved |
-
-The Settings panel in the app also lets you change the sync mode and notebook
-without touching files.
 
 ## For scripts and automation (optional)
 
@@ -307,7 +235,8 @@ without touching files.
 curl -F "file=@lecture.mp3" http://127.0.0.1:8000/api/jobs
 # poll:  GET /api/jobs/<id>
 # download: GET /api/jobs/<id>/download?format=txt|md|srt|json
-# NotebookLM status/management: /api/notebooklm/status, /login, /test, /disconnect, ...
+# study notes: POST /api/jobs/<id>/study-notes (then poll the same URL)
+#              GET  /api/jobs/<id>/study-notes/download?format=md|json|html
 ```
 
 Interactive API docs: `http://127.0.0.1:8000/docs`
@@ -322,8 +251,8 @@ app/                 the application (Python + web UI)
   segmentation.py    silence finding and window splitting
   transcript.py      TXT/Markdown/SRT/JSON rendering
   audio_io.py        audio format conversion
-  settings.py        user preferences (sync mode, notebook choice)
-  notebooklm_client.py / notebooklm_auth.py   NotebookLM integration
+  study_notes.py     local study-notes pipeline (clean, segment, export)
+  notes_llm.py       optional LLM enrichment (OpenAI-compatible, off by default)
   static/            the web interface (open index.html to see the structure)
 scripts/
   setup.sh / setup.ps1 / setup.bat    installers (Linux/macOS, Windows PowerShell, Windows launcher)
@@ -346,7 +275,5 @@ python scripts/selftest.py --long 45        # 45-minute stress test
 ## Credits and license
 
 - Runtime: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (k2-fsa),
-  FastAPI, and the community `notebooklm-py` CLI.
-- NotebookLM is a product of Google. This project uses an unofficial CLI and is
-  **not affiliated with or endorsed by Google**.
+  FastAPI, and the Python standard library.
 - Nemo-Note itself: free to use and modify for your studies.

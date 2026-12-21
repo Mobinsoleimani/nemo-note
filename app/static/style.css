@@ -154,18 +154,6 @@ button.badge { cursor: pointer; }
 .dot-amber { background: #e0a12e; }
 .dot-red { background: var(--red); }
 
-.spinner {
-  display: inline-block;
-  width: 22px;
-  height: 22px;
-  border: 3px solid var(--accent-soft);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
-  flex: 0 0 auto;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-
 /* --------------------------------------------------------------- result */
 .stats {
   display: flex;
@@ -181,16 +169,6 @@ button.badge { cursor: pointer; }
   color: var(--accent-dark);
 }
 .stat b { font-size: 15px; }
-
-.nlm-line {
-  border-radius: 10px;
-  padding: 10px 14px;
-  font-size: 13.5px;
-  margin-bottom: 6px;
-}
-.nlm-ok { background: var(--green-soft); color: var(--green); }
-.nlm-warn { background: var(--amber-soft); color: var(--amber); }
-.nlm-off { background: #edf0f6; color: var(--muted); }
 
 pre#result-preview {
   background: #fafbfe;
@@ -235,6 +213,13 @@ pre#result-preview {
   color: #fff;
 }
 .btn-primary:hover { background: var(--accent-dark); }
+.btn-green {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+  font-weight: 600;
+}
+.btn-green:hover { background: #169055; }
 .btn-accent {
   background: var(--green-soft);
   border-color: #bfe6d1;
@@ -363,41 +348,6 @@ td.file-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.waiting-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.section-title {
-  margin: 20px 0 8px;
-  font-size: 14px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
-}
-.section-title:first-of-type { margin-top: 4px; }
-
-.settings-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-.settings-status { min-width: 0; }
-.settings-text { margin: 0; font-size: 14px; }
-.settings-sub { margin: 0; font-size: 12.5px; color: var(--muted); word-break: break-all; }
-
-.checkbox-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 14px;
-  cursor: pointer;
-}
-.checkbox-row input { width: 17px; height: 17px; accent-color: var(--accent); }
-
 .privacy-list {
   margin: 0;
   padding-inline-start: 20px;
@@ -429,4 +379,68 @@ td.file-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
   header { padding-top: 18px; }
   .dropzone { padding: 28px 12px; }
   .modal { padding: 16px; }
+}
+/* ------------------------------------------------- study notes (local) --- */
+.modal-wide { max-width: 860px; width: 94vw; }
+.notes-tabs { display: flex; gap: 6px; margin: 4px 0 10px; flex-wrap: wrap; }
+.notes-tab {
+  border: 1px solid #d7dce8; background: var(--card); color: var(--muted);
+  border-radius: 999px; padding: 5px 14px; font-size: 13px; cursor: pointer;
+}
+.notes-tab.active {
+  background: var(--accent-soft); border-color: var(--accent);
+  color: var(--accent-dark); font-weight: 600;
+}
+.notes-tab:disabled { opacity: 0.5; cursor: default; }
+.notes-pane { max-height: 56vh; overflow-y: auto; padding: 2px; }
+.notes-content { font-size: 14px; line-height: 1.75; color: var(--text); }
+.notes-content h4 { margin: 6px 0 2px; font-size: 17px; }
+.notes-content h5 { margin: 14px 0 4px; font-size: 14px; color: var(--accent-dark); }
+.notes-content p { margin: 4px 0 8px; }
+.notes-content ul, .notes-content ol { margin: 2px 0 8px; padding-inline-start: 22px; }
+.notes-content li { margin-bottom: 3px; }
+.notes-meta { color: var(--muted); font-size: 12px; }
+.notes-lecture-title { font-size: 18px; }
+.notes-topic {
+  border: 1px solid #e3e7f0; border-radius: 10px;
+  padding: 10px 12px; margin: 10px 0; background: #fcfdff;
+}
+.notes-subtopic {
+  border-inline-start: 3px solid var(--accent-soft);
+  margin: 8px 0 8px 14px; padding-inline-start: 10px;
+}
+.notes-leaf-head { margin-bottom: 4px; }
+.notes-leaf-title { font-weight: 700; }
+.ts { color: var(--green); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.notes-group-label {
+  font-size: 12px; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.4px; margin: 8px 0 2px;
+}
+.notes-formula {
+  direction: ltr; text-align: left; background: #f6f7fb;
+  border: 1px solid #e3e7f0; border-radius: 8px;
+  padding: 7px 10px; margin: 4px 0; font-size: 13px; overflow-x: auto;
+}
+.notes-note-tag {
+  background: var(--accent-soft); color: var(--accent-dark);
+  border-radius: 6px; padding: 0 6px; font-size: 11.5px; font-weight: 600;
+}
+.supp-label { color: var(--amber); font-size: 11.5px; font-style: italic; }
+.notes-edit {
+  width: 100%; min-height: 44vh; resize: vertical;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12.5px; line-height: 1.5; direction: ltr; text-align: left;
+  border: 1px solid #d7dce8; border-radius: 8px; padding: 10px;
+  background: #fbfcfe; color: var(--text);
+}
+.notes-actions { flex-wrap: wrap; }
+
+/* App version chip — tells at a glance which build the browser loaded
+   (the study-notes feature shipped in v1.1). */
+.app-ver {
+  font-size: 0.42em;
+  font-weight: 500;
+  opacity: 0.55;
+  vertical-align: middle;
+  margin-left: 2px;
 }

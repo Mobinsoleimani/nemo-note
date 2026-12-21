@@ -3,8 +3,6 @@
 
 const $ = (id) => document.getElementById(id);
 
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-
 /* Shown when a fetch fails at the network level (server down, stale tab,
    connection refused). We never surface raw browser error text to students. */
 const SERVER_DOWN_MSG =
@@ -20,12 +18,9 @@ class AppError extends Error {
 
 const state = {
   config: null,
-  nlm: null,            // last /api/notebooklm/status
   currentJob: null,
   pollTimer: null,
-  loginPoll: null,
   lastText: "",
-  disconnectArmed: false,
   healthFailures: 0,
 };
 
@@ -120,273 +115,7 @@ function openModal(id) {
 }
 function closeModal(id) {
   $(id).classList.add("hidden");
-}
-
-/* ------------------------------------------------------------- NLM state */
-async function refreshNlmStatus() {
-  const badge = $("nlm-badge");
-  try {
-    state.nlm = await api("/api/notebooklm/status");
-  } catch (e) {
-    if (e.kind === "network" || e.kind === "timeout") return state.nlm; // banner covers it
-    state.nlm = { cli_found: false, authenticated: false, detail: "Status check failed." };
-  }
-  const nlm = state.nlm;
-  if (!nlm.cli_found) {
-    setBadge(badge, "dot-gray", "NotebookLM: not installed");
-  } else if (nlm.login && nlm.login.state === "running") {
-    setBadge(badge, "dot-blue", "NotebookLM: sign-in in progress");
-  } else if (nlm.authenticated) {
-    setBadge(badge, "dot-green", "NotebookLM: connected");
-  } else {
-    setBadge(badge, "dot-amber", "NotebookLM: not connected");
-  }
-  return state.nlm;
-}
-
-/* --------------------------------------------------------- connect flow */
-function showConnectPanel(name) {
-  for (const p of ["connect-form", "connect-waiting", "connect-result"]) {
-    $(p).classList.toggle("hidden", p !== name);
-  }
-}
-
-function openConnect() {
-  if (state.nlm && state.nlm.authenticated) {
-    toast("You are already connected to NotebookLM.");
-    return;
-  }
-  if (state.nlm && state.nlm.login && state.nlm.login.state === "running") {
-    // A sign-in is already in progress (possibly started before a page
-    // reload): show the waiting panel and keep watching it instead of
-    // starting a duplicate attempt.
-    showConnectPanel("connect-waiting");
-    if (state.nlm.login.message) {
-      $("connect-waiting-text").textContent = state.nlm.login.message;
-    }
-    openModal("connect-modal");
-    if (!state.loginPoll) startLoginPolling();
-    return;
-  }
-  $("connect-email-error").classList.add("hidden");
-  showConnectPanel("connect-form");
-  openModal("connect-modal");
-}
-
-async function startConnect() {
-  const email = $("connect-email").value.trim();
-  const errEl = $("connect-email-error");
-  if (email && !EMAIL_RE.test(email)) {
-    errEl.textContent = "That does not look like a valid email address. Example: name@gmail.com";
-    errEl.classList.remove("hidden");
-    return;
-  }
-  errEl.classList.add("hidden");
-  const btn = $("btn-connect-start");
-  btn.disabled = true;
-  try {
-    await postJson("/api/notebooklm/login", { email }, 30000);
-    showConnectPanel("connect-waiting");
-    $("connect-waiting-text").textContent =
-      "A browser window was opened -- complete the Google sign-in there, then return to this page.";
-    startLoginPolling();
-  } catch (e) {
-    toast(e.message, "red");
-    // If the server says a login is already running (e.g. a duplicate click
-    // or an attempt started from another tab), watch that one instead.
-    try {
-      const st = await api("/api/notebooklm/login/status");
-      if (st.login && st.login.state === "running") {
-        showConnectPanel("connect-waiting");
-        if (st.login.message) $("connect-waiting-text").textContent = st.login.message;
-        if (!state.loginPoll) startLoginPolling();
-      }
-    } catch (e2) { /* ignore -- the toast above already explains */ }
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-/* Login status polling with bounded exponential backoff and automatic
-   recovery. Polling NEVER stops permanently on transient errors: it backs
-   off (2s -> 4s -> 8s -> 16s -> 30s cap) and returns to full speed after a
-   successful poll. The sign-in itself happens in a separate browser window
-   and may well succeed while the page temporarily loses the local server. */
-const LOGIN_POLL_BASE_MS = 2000;
-const LOGIN_POLL_MAX_MS = 30000;
-
-function loginPollDelay(failures) {
-  const exp = LOGIN_POLL_BASE_MS * Math.pow(2, Math.min(failures - 1, 4));
-  return Math.min(exp, LOGIN_POLL_MAX_MS);
-}
-
-function scheduleLoginPoll(delayMs) {
-  clearTimeout(state.loginPoll);
-  state.loginPoll = setTimeout(pollLogin, delayMs);
-}
-
-function startLoginPolling() {
-  state.loginFailures = 0;
-  scheduleLoginPoll(LOGIN_POLL_BASE_MS);
-}
-
-async function pollLogin() {
-  state.loginPoll = null;
-  let data;
-  try {
-    data = await api("/api/notebooklm/login/status");
-    state.loginFailures = 0;
-  } catch (e) {
-    // Transient local-server/network problem: back off and retry.
-    state.loginFailures = (state.loginFailures || 0) + 1;
-    const delay = loginPollDelay(state.loginFailures);
-    const txt = $("connect-waiting-text");
-    if (txt) {
-      txt.textContent =
-        `Can't reach the local server -- retrying in ${Math.round(delay / 1000)}s ` +
-        `(attempt ${state.loginFailures}). The sign-in window may still be open in your browser.`;
-    }
-    scheduleLoginPoll(delay);
-    return;
-  }
-  const login = data.login || {};
-  if (login.state === "running") {
-    if (login.message) $("connect-waiting-text").textContent = login.message;
-    scheduleLoginPoll(LOGIN_POLL_BASE_MS);
-    return;
-  }
-  const textEl = $("connect-result-text");
-  if (login.state === "success") {
-    textEl.textContent = "You are now connected to NotebookLM." +
-      (login.account ? ` Account: ${login.account}` : "");
-    toast("NotebookLM connected.", "green");
-  } else if (login.state === "cancelled") {
-    textEl.textContent = "Sign-in was cancelled. You can try again at any time.";
-  } else if (login.state === "unverified") {
-    textEl.textContent =
-      (login.message || "Sign-in finished but the session could not be verified.") +
-      ' Open Settings and press "Test connection" to re-check.';
-  } else {
-    // failed / timeout: show the reason the backend captured (no stack traces)
-    textEl.textContent = (login.message || "Sign-in failed.") + " You can retry below.";
-  }
-  showConnectPanel("connect-result");
-  await refreshNlmStatus();
-}
-
-async function cancelConnect() {
-  try {
-    await postJson("/api/notebooklm/login/cancel");
-  } catch (e) { /* best effort */ }
-  clearTimeout(state.loginPoll);
-  state.loginPoll = null;
-  showConnectPanel("connect-form");
-}
-
-async function declineConnect() {
-  closeModal("connect-modal");
-  try {
-    await postJson("/api/notebooklm/settings", { mode: "off" });
-    toast("Continuing without NotebookLM. Automatic syncing is turned off -- you can enable it in Settings anytime.");
-  } catch (e) {
-    toast("Continuing without NotebookLM.");
-  }
-  await refreshNlmStatus();
-}
-
-/* ------------------------------------------------------ settings modal */
-async function openSettings() {
-  const nlm = await refreshNlmStatus();
-  renderNlmSettings(nlm || {});
-  openModal("settings-modal");
-  if (nlm && nlm.authenticated) await loadNotebooks();
-}
-
-function renderNlmSettings(nlm) {
-  const dot = $("settings-nlm-dot");
-  const text = $("settings-nlm-text");
-  const account = $("settings-nlm-account");
-  account.textContent = "";
-  if (!nlm.cli_found) {
-    dot.className = "dot dot-gray";
-    text.textContent = "The NotebookLM command-line tool is not installed. Re-run setup with the NotebookLM extras to enable this feature.";
-  } else if (nlm.authenticated) {
-    dot.className = "dot dot-green";
-    text.textContent = "Connected";
-    account.textContent = nlm.account || "";
-  } else if (nlm.login && nlm.login.state === "running") {
-    dot.className = "dot dot-blue";
-    text.textContent = "Sign-in in progress...";
-  } else {
-    dot.className = "dot dot-amber";
-    text.textContent = nlm.detail || "Not connected.";
-  }
-  const connected = !!nlm.authenticated;
-  $("notebook-select").disabled = !connected;
-  $("notebook-new-title").disabled = !connected;
-  $("btn-notebooks-refresh").disabled = !connected;
-  $("btn-nlm-test").disabled = !connected;
-  $("btn-nlm-connect").textContent = connected ? "Reconnect / switch account" : "Connect account";
-  $("autosync-toggle").checked = (nlm.mode || "off") !== "off";
-  $("autosync-toggle").disabled = !nlm.cli_found;
-}
-
-async function loadNotebooks() {
-  const select = $("notebook-select");
-  try {
-    const data = await api("/api/notebooklm/notebooks");
-    select.innerHTML = "";
-    if (!data.ok) {
-      select.appendChild(new Option(
-        data.error === "not_authenticated" ? "Connect first" : "Could not load notebooks", ""));
-      select.disabled = true;
-      return;
-    }
-    select.appendChild(new Option("-- No selection (create a notebook per lecture) --", ""));
-    for (const nb of data.notebooks || []) {
-      select.appendChild(new Option(nb.title, nb.id));
-    }
-    if (state.nlm && state.nlm.notebook_id) select.value = state.nlm.notebook_id;
-  } catch (e) {
-    select.innerHTML = "";
-    select.appendChild(new Option("Could not load notebooks", ""));
-  }
-}
-
-async function testConnection() {
-  toast("Checking the connection...");
-  try {
-    const res = await postJson("/api/notebooklm/test", {}, 90000);
-    if (res.ok) toast("Connection verified." + (res.account ? ` Account: ${res.account}` : ""), "green");
-    else toast(res.detail || "Connection check failed.", "red");
-  } catch (e) {
-    toast(e.message, "red");
-  }
-  await refreshNlmStatus();
-}
-
-async function disconnectNlm(btn) {
-  if (!state.disconnectArmed) {
-    state.disconnectArmed = true;
-    const original = btn.textContent;
-    btn.textContent = "Click again to confirm";
-    setTimeout(() => {
-      state.disconnectArmed = false;
-      btn.textContent = original;
-    }, 3500);
-    return;
-  }
-  state.disconnectArmed = false;
-  btn.textContent = "Disconnect";
-  try {
-    await postJson("/api/notebooklm/disconnect");
-    toast("NotebookLM disconnected. Your Google account is not affected.", "green");
-  } catch (e) {
-    toast(e.message, "red");
-  }
-  const nlm = await refreshNlmStatus();
-  renderNlmSettings(nlm || {});
-  await loadNotebooks();
+  if (id === "notes-modal") stopNotesPolling();
 }
 
 /* -------------------------------------------------------------- upload */
@@ -542,8 +271,6 @@ function renderResult(job) {
     <div class="stat">Windows: <b>${job.window_count ?? "--"}</b></div>
   `;
 
-  renderNlmLine(job);
-
   state.lastText = job.preview || "";
   $("result-preview").textContent = state.lastText
     ? state.lastText + (job.preview.length >= 600 ? " ..." : "")
@@ -561,77 +288,7 @@ function renderResult(job) {
   }
 }
 
-function renderNlmLine(job) {
-  const el = $("nlm-line");
-  const nlm = job.nlm || { state: "pending", message: "" };
-  if (nlm.state === "ok") {
-    el.className = "nlm-line nlm-ok";
-    el.textContent = "Sent to NotebookLM. You can now build notes, summaries, and flashcards there.";
-  } else if (nlm.state === "failed") {
-    el.className = "nlm-line nlm-warn";
-    el.textContent = (nlm.message || "Sending to NotebookLM failed.") +
-      " Use the 'Send to NotebookLM' button to try again.";
-  } else if (nlm.state === "skipped") {
-    el.className = "nlm-line nlm-off";
-    el.textContent = nlm.message || "Not sent to NotebookLM.";
-  } else {
-    el.className = "nlm-line nlm-off";
-    el.textContent = "NotebookLM status: waiting...";
-  }
-}
-
 /* -------------------------------------------------------------- actions */
-function nlmConnected() {
-  return !!(state.nlm && state.nlm.authenticated);
-}
-
-async function doPush() {
-  const job = state.currentJob;
-  if (!job) return;
-  const btn = $("btn-nlm");
-  btn.disabled = true;
-  showActionMsg("Sending to NotebookLM...");
-  try {
-    const updated = await postJson(`/api/jobs/${job.id}/notebooklm`, {}, 300000);
-    state.currentJob = updated;
-    renderNlmLine(updated);
-    if ((updated.nlm || {}).state === "ok") {
-      toast("Sent to NotebookLM.", "green");
-    } else {
-      toast((updated.nlm || {}).message || "Sending to NotebookLM failed.", "red");
-      await refreshNlmStatus();
-      if (!nlmConnected()) openConnect();
-    }
-  } catch (e) {
-    toast(e.message, "red");
-  } finally {
-    btn.disabled = false;
-    hideActionMsg();
-  }
-}
-
-async function doNotes() {
-  const job = state.currentJob;
-  if (!job) return;
-  const btn = $("btn-notes");
-  btn.disabled = true;
-  showActionMsg("NotebookLM is writing your notes -- this can take a minute.");
-  try {
-    const res = await postJson(`/api/jobs/${job.id}/notes`, {}, 300000);
-    toast("Notes generated and saved in NotebookLM.", "green");
-    if (res.note) showActionMsg("Notes preview:\n\n" + res.note.slice(0, 800));
-  } catch (e) {
-    toast(e.message, "red");
-    if (/not connected|logged in|auth/i.test(e.message)) {
-      await refreshNlmStatus();
-      if (!nlmConnected()) openConnect();
-    }
-  } finally {
-    btn.disabled = false;
-    hideActionMsg();
-  }
-}
-
 function bindActions() {
   $("btn-copy").addEventListener("click", async () => {
     try {
@@ -640,16 +297,6 @@ function bindActions() {
     } catch (e) {
       toast("Copy failed -- please select the text manually.", "red");
     }
-  });
-
-  $("btn-nlm").addEventListener("click", () => {
-    if (!nlmConnected()) { openConnect(); return; }
-    doPush();
-  });
-
-  $("btn-notes").addEventListener("click", () => {
-    if (!nlmConnected()) { openConnect(); return; }
-    doNotes();
   });
 }
 
@@ -660,6 +307,414 @@ function showActionMsg(text) {
 }
 function hideActionMsg() {
   $("action-msg").classList.add("hidden");
+}
+
+/* -------------------------------------------------------- study notes -----
+   Local structured study notes: transcript cleaning -> topic segmentation
+   -> grounded notes, with an optional user-configured LLM. No external
+   services; the raw transcript is never modified. Everything is
+   built with textContent (never innerHTML with data) so transcript content
+   can never inject markup. */
+const SUPPLEMENTARY_LABEL =
+  "Supplementary Explanation — Not explicitly stated in the lecture.";
+
+const notesState = {
+  jobId: null, status: null, notes: null,
+  pollTimer: null, pollFails: 0, editing: false,
+};
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+
+function notesTs(sec) {
+  return sec === null || sec === undefined ? "?" : fmtDuration(sec);
+}
+
+function setNotesTab(name) {
+  for (const t of ["view", "summary", "transcript"]) {
+    $("notes-tab-" + t).classList.toggle("active", t === name);
+    $("notes-pane-" + t).classList.toggle("hidden", t !== name);
+  }
+}
+
+async function openStudyNotes() {
+  const job = state.currentJob;
+  if (!job || job.status !== "done") {
+    toast("Finish a transcription first — study notes build on its transcript.", "red");
+    return;
+  }
+  notesState.jobId = job.id;
+  notesState.notes = null;
+  notesState.editing = false;
+  notesState.pollFails = 0;
+  openModal("notes-modal");
+  showNotesEdit(false);
+  setNotesTab("view");
+  $("notes-view").textContent = "";
+  $("notes-summary").textContent = "";
+  $("notes-hint").classList.add("hidden");
+  renderNotesTranscriptTab(job);
+  await refreshNotesStatus();
+}
+
+function renderNotesTranscriptTab(job) {
+  const preview = $("notes-transcript-preview");
+  const p = job.preview || "";
+  preview.textContent = p ? p + (p.length >= 600 ? " ..." : "")
+                          : "(No speech was detected in this recording.)";
+  const box = $("notes-transcript-dls");
+  box.innerHTML = "";
+  const files = job.files || {};
+  for (const [fmt, label] of [["txt", "Raw TXT"], ["md", "Raw Markdown"],
+                              ["srt", "Raw SRT"], ["json", "Raw JSON"]]) {
+    if (!files[fmt]) continue;
+    const a = el("a", "btn btn-small", label);
+    a.href = files[fmt];
+    box.appendChild(a);
+  }
+}
+
+function setNotesStatusLine(text) {
+  const node = $("notes-status-line");
+  node.textContent = text || "";
+  node.classList.toggle("hidden", !text);
+}
+
+async function refreshNotesStatus() {
+  if (!notesState.jobId) return;
+  let s;
+  try {
+    s = await api(`/api/jobs/${notesState.jobId}/study-notes`);
+    notesState.pollFails = 0;
+  } catch (e) {
+    notesState.pollFails = (notesState.pollFails || 0) + 1;
+    if (notesState.pollFails >= 5) {
+      stopNotesPolling();
+      setNotesStatusLine("Lost contact with the local server: " + e.message);
+    }
+    return;
+  }
+  notesState.status = s;
+  const st = s.notes_status;
+  if (st === "queued") {
+    setNotesStatusLine("Study notes are queued…");
+    scheduleNotesPoll();
+    return;
+  }
+  if (st === "running") {
+    setNotesStatusLine("Generating study notes on your computer… long lectures can take a moment.");
+    scheduleNotesPoll();
+    return;
+  }
+  stopNotesPolling();
+  if (st === "error") {
+    setNotesStatusLine("Study notes failed: " + (s.notes_error || "unknown error"));
+    showNotesActions(false, "Try again", false);
+    return;
+  }
+  if (st === "done" && s.has_notes) {
+    try {
+      notesState.notes = await api(
+        `/api/jobs/${notesState.jobId}/study-notes/download?format=json`, {}, 30000
+      );
+    } catch (e) {
+      setNotesStatusLine("Notes were generated but could not be loaded: " + e.message);
+      showNotesActions(false, "Regenerate study notes", false);
+      return;
+    }
+    renderNotesAll();
+    const mode = s.notes_mode === "llm-enhanced" ? "LLM-enhanced" : "Basic (deterministic)";
+    setNotesStatusLine(
+      (s.has_edited ? "Notes ready — edited version in use" : "Notes ready") + " · " + mode
+    );
+    $("notes-hint").classList.add("hidden");
+    showNotesActions(true, "Regenerate study notes", true);
+  } else {
+    setNotesStatusLine("");
+    $("notes-hint").textContent = s.llm_configured
+      ? "An LLM provider is configured (NOTES_LLM_* in .env): generation is enriched by it and falls back to Basic notes if the provider fails."
+      : "Basic notes are deterministic and fully offline — no account, no internet. Optional: configure a local/cloud LLM via NOTES_LLM_* in .env to enrich explanations and questions.";
+    $("notes-hint").classList.remove("hidden");
+    showNotesActions(true, "Generate study notes", false);
+  }
+}
+
+function scheduleNotesPoll() {
+  stopNotesPolling();
+  notesState.pollTimer = setTimeout(refreshNotesStatus, 2000);
+}
+function stopNotesPolling() {
+  if (notesState.pollTimer) {
+    clearTimeout(notesState.pollTimer);
+    notesState.pollTimer = null;
+  }
+}
+
+function showNotesActions(generate, label, downloads) {
+  const btn = $("btn-notes-generate");
+  btn.classList.toggle("hidden", !generate || notesState.editing);
+  if (label) btn.textContent = label;
+  btn.disabled = notesState.editing;
+  for (const id of ["btn-notes-md", "btn-notes-pdf", "btn-notes-json", "btn-notes-edit"]) {
+    $(id).classList.toggle("hidden", !downloads || notesState.editing);
+  }
+  if (downloads && notesState.jobId) {
+    const base = `/api/jobs/${notesState.jobId}/study-notes/download?format=`;
+    $("btn-notes-md").href = base + "md";
+    $("btn-notes-pdf").href = base + "html";
+    $("btn-notes-json").href = base + "json";
+    $("btn-notes-pdf").title =
+      "Opens a print-ready page: Print → Save as PDF. In the print dialog, uncheck 'Headers and footers' to keep the page URL out of the PDF.";
+  }
+}
+
+async function onGenerateNotes() {
+  const s = notesState.status || {};
+  if (s.has_edited &&
+      !confirm("Regenerating replaces the generated notes and discards your edited version. Continue?")) {
+    return;
+  }
+  const btn = $("btn-notes-generate");
+  btn.disabled = true;
+  try {
+    await postJson(`/api/jobs/${notesState.jobId}/study-notes`, { basic: false }, 30000);
+    setNotesStatusLine("Starting study-notes generation…");
+    await refreshNotesStatus();
+  } catch (e) {
+    toast(e.message, "red");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderNotesAll() {
+  if (!notesState.notes) return;
+  renderNotesView(notesState.notes);
+  renderNotesSummary(notesState.notes);
+}
+
+function renderNotesView(notes) {
+  const root = $("notes-view");
+  root.innerHTML = "";
+  const L = notes.lecture || {};
+  root.appendChild(el("h4", "notes-lecture-title", L.title || "Lecture"));
+  const meta = [];
+  if (L.course) meta.push("Course: " + L.course);
+  if (L.session_number) meta.push("Session: " + L.session_number);
+  if (L.duration_seconds) meta.push("Duration: " + fmtDuration(L.duration_seconds));
+  meta.push("Generated: " + String(L.created_at || "").slice(0, 16).replace("T", " "));
+  root.appendChild(el("p", "notes-meta", meta.join(" · ")));
+  if (notes.introduction) {
+    root.appendChild(el("h5", null, "Introduction"));
+    root.appendChild(el("p", null, notes.introduction));
+  }
+  if ((notes.learning_objectives || []).length) {
+    root.appendChild(el("h5", null, "Learning objectives"));
+    const ul = el("ul");
+    for (const o of notes.learning_objectives) ul.appendChild(el("li", null, o));
+    root.appendChild(ul);
+  }
+  root.appendChild(el("h5", null, "Main topics"));
+  const topics = notes.topics || [];
+  if (!topics.length) {
+    root.appendChild(el("p", "notes-meta", "No topics were detected in this transcript."));
+  }
+  for (const topic of topics) {
+    root.appendChild(renderNotesLeaf(topic, true));
+    for (const sub of topic.subtopics || []) root.appendChild(renderNotesLeaf(sub, false));
+  }
+}
+
+function renderNotesLeaf(leaf, isTopic) {
+  const wrap = el("div", isTopic ? "notes-topic" : "notes-subtopic");
+  const head = el("div", "notes-leaf-head");
+  head.appendChild(el("span", "notes-leaf-title", leaf.title || "(untitled)"));
+  head.appendChild(el("span", "ts",
+    ` [${notesTs(leaf.start_timestamp)} – ${notesTs(leaf.end_timestamp)}]`));
+  wrap.appendChild(head);
+  if (leaf.explanation) {
+    for (const para of String(leaf.explanation).split(/\n\s*\n/)) {
+      if (para.trim()) wrap.appendChild(el("p", null, para));
+    }
+  }
+  appendItemGroup(wrap, "Definitions", leaf.definitions);
+  appendItemGroup(wrap, "Key points", leaf.key_points);
+  appendItemGroup(wrap, "Examples from the lecture", leaf.examples);
+  appendFormulaGroup(wrap, "Formulas & equations", leaf.formulas);
+  appendNoteGroup(wrap, "Important notes", leaf.important_notes);
+  return wrap;
+}
+
+function noteItemText(item) {
+  if (typeof item === "string") return item;
+  return (item && item.text) || "";
+}
+
+function noteFlags(item) {
+  if (typeof item !== "object" || item === null) return [];
+  const flags = [];
+  if (item.at !== null && item.at !== undefined) flags.push(notesTs(item.at));
+  if (item.uncertain) flags.push("unclear in the source recording");
+  return flags;
+}
+
+function appendSupplementary(li, item) {
+  if (typeof item === "object" && item !== null && item.supplementary) {
+    li.appendChild(el("span", "supp-label", " [" + SUPPLEMENTARY_LABEL + "]"));
+  }
+}
+
+function appendItemGroup(wrap, label, items) {
+  if (!items || !items.length) return;
+  wrap.appendChild(el("p", "notes-group-label", label));
+  const ul = el("ul");
+  for (const item of items) {
+    const li = el("li");
+    li.appendChild(el("span", null, noteItemText(item)));
+    appendSupplementary(li, item);
+    const flags = noteFlags(item);
+    if (flags.length) li.appendChild(el("span", "ts", " [" + flags.join(" · ") + "]"));
+    ul.appendChild(li);
+  }
+  wrap.appendChild(ul);
+}
+
+function appendFormulaGroup(wrap, label, items) {
+  if (!items || !items.length) return;
+  wrap.appendChild(el("p", "notes-group-label", label));
+  for (const item of items) {
+    wrap.appendChild(el("pre", "notes-formula", noteItemText(item)));
+    const flags = noteFlags(item);
+    const extra = flags.length ? flags.join(" · ") : "";
+    const supp = typeof item === "object" && item !== null && item.supplementary;
+    if (extra || supp) {
+      const p = el("p", "ts", extra);
+      appendSupplementary(p, item);
+      wrap.appendChild(p);
+    }
+  }
+}
+
+function appendNoteGroup(wrap, label, items) {
+  if (!items || !items.length) return;
+  wrap.appendChild(el("p", "notes-group-label", label));
+  const ul = el("ul");
+  for (const item of items) {
+    const li = el("li");
+    const type = typeof item === "object" && item !== null ? item.type : "";
+    if (type) li.appendChild(el("span", "notes-note-tag", "[" + type + "] "));
+    li.appendChild(el("span", null, noteItemText(item)));
+    appendSupplementary(li, item);
+    const flags = noteFlags(item);
+    if (flags.length) li.appendChild(el("span", "ts", " [" + flags.join(" · ") + "]"));
+    ul.appendChild(li);
+  }
+  wrap.appendChild(ul);
+}
+
+function renderNotesSummary(notes) {
+  const root = $("notes-summary");
+  root.innerHTML = "";
+  root.appendChild(el("h4", null, "Summary"));
+  root.appendChild(el("p", null, notes.summary || "(No summary yet.)"));
+  if ((notes.learning_objectives || []).length) {
+    root.appendChild(el("h5", null, "Learning objectives"));
+    const ul = el("ul");
+    for (const o of notes.learning_objectives) ul.appendChild(el("li", null, o));
+    root.appendChild(ul);
+  }
+  root.appendChild(el("h5", null, "Main concepts"));
+  const ul = el("ul");
+  for (const topic of notes.topics || []) {
+    const li = el("li");
+    li.appendChild(el("span", null, topic.title || "(untitled)"));
+    li.appendChild(el("span", "ts",
+      ` [${notesTs(topic.start_timestamp)} – ${notesTs(topic.end_timestamp)}]`));
+    ul.appendChild(li);
+  }
+  root.appendChild(ul);
+  if ((notes.review_questions || []).length) {
+    root.appendChild(el("h5", null, "Review questions"));
+    const ol = el("ol");
+    for (const q of notes.review_questions) {
+      const li = el("li");
+      li.appendChild(el("span", "notes-note-tag", "[" + (q.type || "concept") + "] "));
+      li.appendChild(el("span", null, q.question || ""));
+      ol.appendChild(li);
+    }
+    root.appendChild(ol);
+  }
+}
+
+/* ---- notes editing (JSON is the source of truth for every export) ---- */
+function showNotesEdit(on) {
+  notesState.editing = on;
+  for (const t of ["view", "summary", "transcript"]) {
+    $("notes-tab-" + t).disabled = on;
+    if (on) $("notes-pane-" + t).classList.add("hidden");
+  }
+  $("notes-pane-edit").classList.toggle("hidden", !on);
+  $("btn-notes-save-edit").classList.toggle("hidden", !on);
+  $("btn-notes-cancel-edit").classList.toggle("hidden", !on);
+  if (!on) setNotesTab("view");
+  const s = notesState.status || {};
+  showNotesActions(
+    true,
+    s.has_notes ? "Regenerate study notes" : "Generate study notes",
+    !!s.has_notes
+  );
+}
+
+function enterNotesEdit() {
+  if (!notesState.notes) return;
+  $("notes-edit-text").value = JSON.stringify(notesState.notes, null, 2);
+  $("notes-edit-error").classList.add("hidden");
+  showNotesEdit(true);
+}
+
+async function saveNotesEdit() {
+  const errEl = $("notes-edit-error");
+  errEl.classList.add("hidden");
+  let parsed;
+  try {
+    parsed = JSON.parse($("notes-edit-text").value);
+  } catch (e) {
+    errEl.textContent = "Invalid JSON: " + e.message;
+    errEl.classList.remove("hidden");
+    return;
+  }
+  const btn = $("btn-notes-save-edit");
+  btn.disabled = true;
+  try {
+    await api(`/api/jobs/${notesState.jobId}/study-notes/edited`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notes: parsed }),
+    }, 30000);
+    toast("Edited notes saved.", "green");
+    showNotesEdit(false);
+    await refreshNotesStatus();
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function bindStudyNotes() {
+  $("btn-study-notes").addEventListener("click", openStudyNotes);
+  $("notes-tab-view").addEventListener("click", () => setNotesTab("view"));
+  $("notes-tab-summary").addEventListener("click", () => setNotesTab("summary"));
+  $("notes-tab-transcript").addEventListener("click", () => setNotesTab("transcript"));
+  $("btn-notes-generate").addEventListener("click", onGenerateNotes);
+  $("btn-notes-edit").addEventListener("click", enterNotesEdit);
+  $("btn-notes-save-edit").addEventListener("click", saveNotesEdit);
+  $("btn-notes-cancel-edit").addEventListener("click", () => showNotesEdit(false));
 }
 
 /* -------------------------------------------------------------- history */
@@ -747,60 +802,8 @@ function bindModals() {
     }
   });
 
-  $("nlm-badge").addEventListener("click", openSettings);
-  $("btn-settings").addEventListener("click", openSettings);
   $("btn-privacy").addEventListener("click", () => openModal("privacy-modal"));
 
-  // connect modal
-  $("btn-connect-start").addEventListener("click", startConnect);
-  $("btn-connect-later").addEventListener("click", declineConnect);
-  $("btn-connect-cancel").addEventListener("click", cancelConnect);
-  $("btn-connect-retry").addEventListener("click", () => showConnectPanel("connect-form"));
-
-  // settings modal
-  $("btn-nlm-test").addEventListener("click", testConnection);
-  $("btn-nlm-connect").addEventListener("click", () => {
-    closeModal("settings-modal");
-    openConnect();
-  });
-  $("btn-nlm-disconnect").addEventListener("click", (e) => disconnectNlm(e.currentTarget));
-  $("btn-notebooks-refresh").addEventListener("click", loadNotebooks);
-  $("notebook-select").addEventListener("change", async (e) => {
-    const nbId = e.target.value;
-    try {
-      await postJson("/api/notebooklm/use", { notebook_id: nbId });
-      await refreshNlmStatus();
-      toast(nbId ? "Notebook selected." : "Notebook selection cleared.", "green");
-    } catch (err) {
-      toast(err.message, "red");
-    }
-  });
-  $("btn-notebook-create").addEventListener("click", async () => {
-    const title = $("notebook-new-title").value.trim();
-    if (!title) {
-      toast("Please enter a notebook title.", "red");
-      return;
-    }
-    try {
-      const res = await postJson("/api/notebooklm/notebooks", { title });
-      $("notebook-new-title").value = "";
-      toast("Notebook created.", "green");
-      await refreshNlmStatus();
-      await loadNotebooks();
-      $("notebook-select").value = res.notebook_id;
-    } catch (e) {
-      toast(e.message, "red");
-    }
-  });
-  $("autosync-toggle").addEventListener("change", async (e) => {
-    try {
-      await postJson("/api/notebooklm/settings", { mode: e.target.checked ? "auto" : "off" });
-      toast(e.target.checked ? "Automatic syncing enabled." : "Automatic syncing disabled.", "green");
-    } catch (err) {
-      toast(err.message, "red");
-    }
-    await refreshNlmStatus();
-  });
 }
 
 /* ----------------------------------------------------------------- init */
@@ -813,24 +816,11 @@ async function init() {
   } catch (e) {
     $("dz-hint").textContent = "Could not load configuration.";
   }
-  await refreshNlmStatus();
-  // Resume watching a sign-in that is still running (e.g. the page was
-  // reloaded mid-login) so its result is shown without starting a new one.
-  if (state.nlm && state.nlm.login && state.nlm.login.state === "running") {
-    showConnectPanel("connect-waiting");
-    if (state.nlm.login.message) {
-      $("connect-waiting-text").textContent = state.nlm.login.message;
-    }
-    startLoginPolling();
-  }
   loadHistory();
   bindUpload();
   bindActions();
   bindModals();
-  // Keep the connection badge fresh (sign-in may finish in the browser).
-  setInterval(() => {
-    if (!document.hidden) refreshNlmStatus();
-  }, 15000);
+  bindStudyNotes();
 }
 
 init();

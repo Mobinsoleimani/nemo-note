@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PS1_FILES = ("scripts/setup.ps1",)
 BAT_FILES = ("run.bat", "setup.bat", "scripts/setup.bat")
-REQ_FILES = ("requirements.txt", "requirements-dev.txt", "requirements-notebooklm.txt")
+REQ_FILES = ("requirements.txt", "requirements-dev.txt")
 SH_FILES = ("run.sh", "setup.sh", "scripts/setup.sh")
 
 

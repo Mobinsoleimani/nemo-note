@@ -1,9 +1,9 @@
 """Structured-text rendering.
 
 The ASR produces timestamped speech segments; this module turns them into the
-artifacts students download and NotebookLM ingests:
+artifacts students download and share:
 
-  transcript.txt   clean paragraphs + small header  -> pushed to NotebookLM
+  transcript.txt   clean paragraphs + small header  -> the main export
   transcript.md    same text with timestamped section headings
   transcript.srt   subtitle-style cues (great for review / sharing)
   transcript.json  machine-readable full structure (meta, stats, segments)
@@ -116,7 +116,7 @@ def _header_lines(meta: Meta) -> list[str]:
 
 
 def transcript_txt(paragraphs: Sequence[Paragraph], meta: Meta) -> str:
-    """Clean plain-text transcript (what gets pushed to NotebookLM)."""
+    """Clean plain-text transcript (the main downloadable artifact)."""
     lines = ["=" * 60]
     lines.extend(_header_lines(meta))
     lines.append("=" * 60)

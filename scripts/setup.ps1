@@ -7,13 +7,6 @@
 # Usage:
 #   Double-click  setup.bat  (in the project folder), or run:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1
-#
-# Options:
-#   -NoNotebookLM   skip the optional NotebookLM extras
-
-param(
-    [switch]$NoNotebookLM
-)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -126,26 +119,7 @@ try {
     }
     Ok "Core dependencies installed."
 
-    # 4. NotebookLM extras (optional) -----------------------------------------
-    if (-not $NoNotebookLM) {
-        Step "Installing NotebookLM extras (optional)..."
-        & $Vpy -m pip install -r requirements-notebooklm.txt --quiet --disable-pip-version-check
-        if ($LASTEXITCODE -ne 0) {
-            Warn "NotebookLM extras failed - the app still works; NotebookLM sync will be disabled."
-        } else {
-            Ok "NotebookLM CLI installed."
-            # Sign-in uses a browser already on the student's system: a
-            # Chrome/Edge sign-in window, or - for any other installed browser
-            # (Firefox, Brave, ...) - a one-time local import of that browser's
-            # Google session. No browser is ever downloaded unless the student
-            # explicitly opts in (NOTEBOOKLM_LOGIN_BROWSER=chromium).
-            Ok "Sign-in will use a browser already on this computer - no extra download needed."
-        }
-    } else {
-        Warn "Skipping NotebookLM extras (-NoNotebookLM). Transcription works fully without it."
-    }
-
-    # 5. ASR model -------------------------------------------------------------
+    # 4. ASR model -------------------------------------------------------------
     Step "Checking the Shenava ASR model (~140 MB download if missing)..."
     & $Vpy (Join-Path $Root "scripts\download_models.py")
     if ($LASTEXITCODE -ne 0) {
@@ -155,7 +129,7 @@ try {
         exit 1
     }
 
-    # 6. ffmpeg ------------------------------------------------------------------
+    # 5. ffmpeg ------------------------------------------------------------------
     if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
         Warn "ffmpeg not found. WAV/MP3/FLAC/OGG recordings work without it."
         Warn "For M4A/MP4/WebM recordings install ffmpeg:  winget install ffmpeg"

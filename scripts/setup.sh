@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Nemo-Note one-shot setup (Linux / macOS)
 #
-#   ./scripts/setup.sh                 # full setup incl. NotebookLM extras
-#   ./scripts/setup.sh --no-notebooklm # core only (transcription works fine)
+#   ./scripts/setup.sh                 # full setup (core app + speech model)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -46,18 +45,6 @@ echo "==> Installing core dependencies (sherpa-onnx ASR + web server) ..."
 "$VPY" -m pip install --upgrade pip wheel >/dev/null
 "$VPY" -m pip install -r requirements.txt
 
-if [[ "${1:-}" != "--no-notebooklm" ]]; then
-  echo "==> Installing NotebookLM extras (optional; skip with --no-notebooklm) ..."
-  "$VPY" -m pip install -r requirements-notebooklm.txt \
-    || echo "  [!] NotebookLM extras failed — the app still works; sync will be disabled."
-  # Sign-in uses a browser already on the student's system: a Chrome/Edge
-  # sign-in window, or — for any other installed browser (Firefox, Brave,
-  # ...) — a one-time local import of that browser's Google session. No
-  # browser is ever downloaded unless explicitly opted in
-  # (NOTEBOOKLM_LOGIN_BROWSER=chromium).
-  echo "  NotebookLM sign-in will use a browser already on this computer — no extra download needed."
-fi
-
 echo "==> Downloading Shenava ASR model (~140 MB) ..."
 "$VPY" scripts/download_models.py
 
@@ -74,7 +61,4 @@ cat <<'EOF'
 
    Start the app:    ./run.sh
    (Windows:         double-click run.bat)
-
-   Optional: connect NotebookLM from the app's Settings panel,
-   or run once in a terminal:  .venv/bin/notebooklm login
 EOF

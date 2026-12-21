@@ -102,7 +102,6 @@ def test_job_end_to_end():
             assert len(data["segments"]) == 2
             assert data["meta"]["source_name"] == "lecture.wav"
 
-            assert job.nlm_state in ("ok", "skipped", "failed", "pending")
             # uploaded spool file is cleaned up
             assert not Path(job.upload_path).exists()
         finally:

@@ -10,15 +10,11 @@
   <header>
     <div class="brand">
       <div>
-        <h1>Nemo-Note</h1>
+        <h1>Nemo-Note <span class="app-ver">v1.1</span></h1>
         <p class="tagline">From class recording to organized notes — processed entirely on your computer</p>
       </div>
     </div>
     <div class="header-actions">
-      <button id="nlm-badge" class="badge badge-gray" type="button" title="NotebookLM connection status">
-        <span class="dot dot-gray"></span> Checking NotebookLM…
-      </button>
-      <button id="btn-settings" class="btn btn-small" type="button">Settings</button>
       <button id="btn-privacy" class="btn btn-small btn-ghost" type="button">Privacy</button>
     </div>
   </header>
@@ -64,7 +60,6 @@
     <section class="card hidden" id="result-card">
       <h2>Result</h2>
       <div id="result-stats" class="stats"></div>
-      <div id="nlm-line" class="nlm-line"></div>
       <h3>Transcript preview</h3>
       <pre id="result-preview" dir="auto"></pre>
       <div class="actions">
@@ -73,8 +68,7 @@
         <a id="dl-srt" class="btn" href="#">SRT subtitles</a>
         <a id="dl-json" class="btn" href="#">JSON</a>
         <button id="btn-copy" class="btn" type="button">Copy text</button>
-        <button id="btn-nlm" class="btn" type="button">Send to NotebookLM</button>
-        <button id="btn-notes" class="btn btn-accent" type="button">Generate notes with NotebookLM</button>
+        <button id="btn-study-notes" class="btn btn-green" type="button">Study notes</button>
       </div>
       <p id="action-msg" class="progress-text hidden"></p>
     </section>
@@ -93,104 +87,6 @@
     </section>
   </main>
 
-  <!-- ------------------------------------------------------ connect modal -->
-  <div id="connect-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="connect-title">
-    <div class="modal">
-      <div class="modal-head">
-        <h3 id="connect-title">Connect to NotebookLM</h3>
-        <button class="btn btn-small btn-ghost" type="button" data-close="connect-modal">Close</button>
-      </div>
-
-      <div id="connect-form">
-        <p class="modal-text">
-          You're not connected to NotebookLM. Would you like to connect your Google account now?
-        </p>
-        <p class="modal-text">
-          Connecting opens Google's official sign-in page in your browser. This application
-          never sees, asks for, or stores your Google password — you sign in directly with Google.
-        </p>
-        <p class="modal-note">
-          Note: the official login tool does not accept an email address as a parameter.
-          After you press "Connect my account", choose your Google account in the browser window
-          that opens. NotebookLM is optional — everything else works without it.
-        </p>
-        <label class="field-label" for="connect-email">Your Gmail address (optional — only checked for typos, never stored)</label>
-        <input id="connect-email" class="text-input" type="email" dir="ltr" placeholder="name@gmail.com" autocomplete="off">
-        <p id="connect-email-error" class="error hidden"></p>
-        <div class="modal-actions">
-          <button id="btn-connect-start" class="btn btn-primary" type="button">Connect my account</button>
-          <button id="btn-connect-later" class="btn" type="button">No, continue without NotebookLM</button>
-        </div>
-      </div>
-
-      <div id="connect-waiting" class="hidden">
-        <div class="waiting-row">
-          <span class="spinner" aria-hidden="true"></span>
-          <p id="connect-waiting-text" class="modal-text">Waiting for the browser sign-in to finish…</p>
-        </div>
-        <p class="modal-note">Complete the Google sign-in in the browser window that opened, then come back here.</p>
-        <div class="modal-actions">
-          <button id="btn-connect-cancel" class="btn" type="button">Cancel sign-in</button>
-        </div>
-      </div>
-
-      <div id="connect-result" class="hidden">
-        <p id="connect-result-text" class="modal-text"></p>
-        <div class="modal-actions">
-          <button id="btn-connect-retry" class="btn" type="button">Retry</button>
-          <button class="btn btn-primary" type="button" data-close="connect-modal">Close</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ----------------------------------------------------- settings modal -->
-  <div id="settings-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="modal">
-      <div class="modal-head">
-        <h3 id="settings-title">Settings</h3>
-        <button class="btn btn-small btn-ghost" type="button" data-close="settings-modal">Close</button>
-      </div>
-
-      <h4 class="section-title">NotebookLM connection</h4>
-      <div class="settings-row">
-        <span id="settings-nlm-dot" class="dot dot-gray"></span>
-        <div class="settings-status">
-          <p id="settings-nlm-text" class="settings-text">Checking…</p>
-          <p id="settings-nlm-account" class="settings-sub" dir="ltr"></p>
-        </div>
-      </div>
-      <div class="modal-actions">
-        <button id="btn-nlm-test" class="btn" type="button">Test connection</button>
-        <button id="btn-nlm-connect" class="btn btn-primary" type="button">Connect account</button>
-        <button id="btn-nlm-disconnect" class="btn btn-danger" type="button">Disconnect</button>
-      </div>
-
-      <h4 class="section-title">Default notebook</h4>
-      <div class="settings-row">
-        <select id="notebook-select" class="text-input" disabled>
-          <option value="">— Connect first —</option>
-        </select>
-        <button id="btn-notebooks-refresh" class="btn btn-small" type="button">Refresh</button>
-      </div>
-      <div class="settings-row">
-        <input id="notebook-new-title" class="text-input" type="text" placeholder="New notebook title" disabled>
-        <button id="btn-notebook-create" class="btn btn-small" type="button">Create</button>
-      </div>
-      <p class="modal-note">If no notebook is selected, a new notebook is created for each lecture.</p>
-
-      <h4 class="section-title">Automatic syncing</h4>
-      <label class="checkbox-row">
-        <input id="autosync-toggle" type="checkbox">
-        <span>Send each transcript to NotebookLM automatically after transcription</span>
-      </label>
-
-      <div class="modal-actions">
-        <button class="btn btn-primary" type="button" data-close="settings-modal">Close</button>
-      </div>
-    </div>
-  </div>
-
   <!-- ----------------------------------------------------- privacy modal -->
   <div id="privacy-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
     <div class="modal">
@@ -201,14 +97,58 @@
       <ul class="privacy-list">
         <li><b>Local processing:</b> your audio and video files are processed only on this computer. Transcription involves no uploads and does not need internet access.</li>
         <li><b>No cost:</b> the application is free. No subscription, no centralized server, no paid service. The speech model runs on your own machine.</li>
-        <li><b>NotebookLM is optional:</b> if you do not connect it, all transcription and download features work unchanged.</li>
-        <li><b>If you use NotebookLM:</b> the transcript file is sent from your computer to your own NotebookLM account (Google) — never to anyone else. This happens only when you choose it, through your own browser session.</li>
-        <li><b>Google sign-in:</b> authentication happens on Google's official sign-in page in the browser. This application never sees, asks for, or stores your Google password.</li>
-        <li><b>Network use during installation only:</b> the one-time setup downloads open-source packages and the speech model. After that, the application works fully offline (except the optional NotebookLM feature).</li>
+        <li><b>Study notes are local too:</b> they are generated on your computer from the transcript — nothing is uploaded.</li>
+        <li><b>Optional LLM enhancement (off by default):</b> if you configure a provider via NOTES_LLM_* in .env, note text is sent only to that provider of your choice (e.g. Ollama on your own machine). Without configuration, the app makes no network calls.</li>
+        <li><b>Network use during installation only:</b> the one-time setup downloads open-source packages and the speech model. After that, the application works fully offline (except the optional LLM enhancement, which stays off until you configure it).</li>
       </ul>
       <div class="modal-actions">
         <button class="btn btn-primary" type="button" data-close="privacy-modal">Close</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------ notes modal -->
+  <div id="notes-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="notes-title">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h3 id="notes-title">Study notes</h3>
+        <button class="btn btn-small btn-ghost" type="button" data-close="notes-modal">Close</button>
+      </div>
+      <div class="notes-tabs">
+        <button id="notes-tab-view" class="notes-tab active" type="button">Study notes</button>
+        <button id="notes-tab-summary" class="notes-tab" type="button">Summary</button>
+        <button id="notes-tab-transcript" class="notes-tab" type="button">Raw transcript</button>
+      </div>
+      <p id="notes-status-line" class="progress-text"></p>
+      <div id="notes-pane-view" class="notes-pane">
+        <div id="notes-view" class="notes-content" dir="auto"></div>
+      </div>
+      <div id="notes-pane-summary" class="notes-pane hidden">
+        <div id="notes-summary" class="notes-content" dir="auto"></div>
+      </div>
+      <div id="notes-pane-transcript" class="notes-pane hidden">
+        <p class="progress-text">The original transcript — note generation never modifies it:</p>
+        <pre id="notes-transcript-preview" dir="auto"></pre>
+        <div class="actions" id="notes-transcript-dls"></div>
+      </div>
+      <div id="notes-pane-edit" class="notes-pane hidden">
+        <p class="progress-text">
+          Edit the notes JSON (the source of truth for every export). Invalid edits are
+          rejected; saving replaces the previous edited version. The raw transcript is never touched.
+        </p>
+        <textarea id="notes-edit-text" class="notes-edit" spellcheck="false"></textarea>
+        <p id="notes-edit-error" class="error hidden"></p>
+      </div>
+      <div class="modal-actions notes-actions">
+        <button id="btn-notes-generate" class="btn btn-primary" type="button">Generate study notes</button>
+        <button id="btn-notes-edit" class="btn hidden" type="button">Edit notes</button>
+        <button id="btn-notes-save-edit" class="btn btn-primary hidden" type="button">Save edited notes</button>
+        <button id="btn-notes-cancel-edit" class="btn hidden" type="button">Cancel editing</button>
+        <a id="btn-notes-md" class="btn hidden" href="#" target="_blank" rel="noopener">Download Markdown</a>
+        <a id="btn-notes-pdf" class="btn hidden" href="#" target="_blank" rel="noopener">Save as PDF</a>
+        <a id="btn-notes-json" class="btn hidden" href="#" target="_blank" rel="noopener">Download JSON</a>
+      </div>
+      <p id="notes-hint" class="progress-text hidden"></p>
     </div>
   </div>
 

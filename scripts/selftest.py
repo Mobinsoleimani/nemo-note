@@ -7,7 +7,7 @@ Usage:
   python scripts/selftest.py --long 45           # stress-test: 45-minute file
 
 Verifies: model load -> audio decode -> VAD -> windowed ASR -> transcript
-artifacts, prints RTF/segment stats and the NotebookLM auth state.
+artifacts, prints RTF/segment stats.
 """
 from __future__ import annotations
 
@@ -132,11 +132,6 @@ def main() -> int:
     paragraphs = build_paragraphs(result.segments)
     files = save_outputs(out_dir, paragraphs, result.segments, meta, {"rtf": round(rtf, 3)})
     print("artifacts:", ", ".join(p.name for p in files.values()))
-
-    from app.notebooklm_client import NotebookLM
-
-    info = NotebookLM().auth_info()
-    print(f"notebooklm: cli_found={info['cli_found']} authenticated={info['authenticated']}")
 
     if synthesized and not args.keep:
         src.unlink(missing_ok=True)

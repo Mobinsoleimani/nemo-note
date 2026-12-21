@@ -1,7 +1,7 @@
-"""Nemo-Note — Persian lecture transcription -> structured notes -> NotebookLM.
+"""Nemo-Note — Persian lecture transcription -> structured local study notes.
 
 Student-facing web UI at ``/`` (drag & drop a class recording, watch the
-transcription, download the transcript, push it to NotebookLM). JSON API under
+transcription, download the transcript, generate study notes). JSON API under
 ``/api/``. A legacy synchronous ``POST /recognize`` endpoint is kept for
 scripts and quick tests.
 
@@ -10,7 +10,6 @@ Runs fully locally on CPU: sherpa-onnx + the Shenava-Koochik v1.5 int8 model.
 from __future__ import annotations
 
 import logging
-import re
 import shutil
 import tempfile
 import time
@@ -19,33 +18,22 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import config
-from . import settings as user_settings
 from .asr_service import ShenavaASRService
 from .jobs import DONE, Job, JobStore, JobSubmitError
-from .notebooklm_auth import LOGIN
-from .notebooklm_client import NotebookLM, NotebookLMError, NotebookLMAuthError, find_cli
 from .schemas import (
     AppConfigResponse,
     HealthResponse,
     JobListResponse,
     JobResponse,
     JobSummary,
-    LoginRequest,
-    NotesResponse,
-    NlmSettingsRequest,
-    NlmStatusResponse,
-    NotebookCreateRequest,
+    NotesEditedRequest,
+    NotesRequest,
     SrResponse,
-    UseNotebookRequest,
 )
-
-# Simple, permissive Gmail-format check. The address is validated but never
-# stored or transmitted — Google sign-in happens in the browser.
-EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(name)s | %(message)s")
 logger = logging.getLogger(__name__)
@@ -57,17 +45,13 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 async def lifespan(app: FastAPI):
     logger.info("Loading ASR model ...")
     asr = ShenavaASRService()
-    store = JobStore(asr, output_dir=config.OUTPUT_DIR, nlm=NotebookLM())
+    store = JobStore(asr, output_dir=config.OUTPUT_DIR)
     store.start()
     app.state.store = store
     logger.info("Nemo-Note is ready.")
     try:
         yield
     finally:
-        logger.info("Shutting down: stopping login process (if any) ...")
-        # Kill an in-flight sign-in (CLI + its browser) so nothing is orphaned
-        # and can hold the sign-in profile locked after the restart.
-        LOGIN.cancel()
         logger.info("Shutting down: stopping job worker ...")
         store.stop()
         app.state.store = None
@@ -77,12 +61,29 @@ app = FastAPI(
     title="Nemo-Note",
     description=(
         "Upload a class recording -> Persian transcript (Shenava-Koochik v1.5, "
-        "fully local) -> structured notes in NotebookLM."
+        "fully local) -> structured study notes."
     ),
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def fresh_page_assets(request: Request, call_next):
+    """Keep the UI fresh after updates (local app: revalidation is cheap).
+
+    Without this, browsers heuristically cache index.html/app.js/style.css
+    from an earlier run and keep showing the OLD interface after an update
+    until the user hard-refreshes. ``no-cache`` forces a revalidation
+    (304 when unchanged) on every load — updates appear on a normal refresh.
+    API JSON responses are untouched (they were never the problem).
+    """
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.exception_handler(Exception)
@@ -152,7 +153,6 @@ def api_config() -> AppConfigResponse:
         supported_extensions=list(config.SUPPORTED_EXTENSIONS),
         window_seconds=config.WINDOW_SECONDS,
         threads=config.NUM_THREADS,
-        notebooklm_mode=config.NOTEBOOKLM_MODE,
     )
 
 
@@ -203,228 +203,80 @@ def download_transcript(job_id: str, format: str = Query("txt")) -> FileResponse
     )
 
 
-@app.post("/api/jobs/{job_id}/notebooklm", response_model=JobResponse)
-async def repush_to_notebooklm(job_id: str) -> JobResponse:
-    """(Re-)push the finished transcript to NotebookLM."""
+# ------------------------------------------------- structured study notes ----
+# Local feature: cleaning -> segmentation -> grounded notes, exports as
+# Markdown / JSON / print-ready HTML. Optional LLM enhancement only when the
+# user configures a provider. Fully local — no external services, no ASR re-run.
+@app.post("/api/jobs/{job_id}/study-notes", status_code=202)
+async def request_study_notes(job_id: str, req: NotesRequest) -> dict:
+    """Queue structured study-notes generation for a finished job."""
     job = _job_or_404(job_id)
     try:
-        await run_in_threadpool(_store().push_job_to_notebooklm, job)
+        job = await run_in_threadpool(_store().request_notes, job.id, basic=req.basic)
     except JobSubmitError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc))
-    return job.to_dict()
+    return {"ok": True, "job": job.to_dict()}
 
 
-@app.post("/api/jobs/{job_id}/notes", response_model=NotesResponse)
-async def generate_notes(job_id: str) -> NotesResponse:
-    """Ask NotebookLM to turn the transcript into structured study notes."""
+@app.get("/api/jobs/{job_id}/study-notes")
+async def study_notes_status(job_id: str) -> dict:
+    """Status of the (optional) study-notes generation for a job."""
+    from . import notes_llm
+
     job = _job_or_404(job_id)
-    try:
-        note = await run_in_threadpool(_store().generate_notes, job)
-    except JobSubmitError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc))
-    except NotebookLMError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
-    return NotesResponse(
-        ok=True,
-        message="Notes generated and saved in NotebookLM.",
-        note=(note or "")[:2000],
-    )
-
-
-@app.post("/api/notebooklm/check", response_model=NlmStatusResponse)
-async def notebooklm_check() -> NlmStatusResponse:
-    info = await run_in_threadpool(NotebookLM().auth_info)
-    return NlmStatusResponse(
-        cli_found=info["cli_found"],
-        authenticated=info["authenticated"],
-        mode=user_settings.effective_mode(),
-        detail=info.get("detail", ""),
-    )
-
-
-@app.get("/api/notebooklm/status")
-async def notebooklm_status() -> dict:
-    """Rich connection status for the Settings panel and the UI badge."""
-
-    def _collect() -> dict:
-        cli_found = find_cli() is not None
-        authenticated = False
-        account = None
-        detail = ""
-        if cli_found:
-            try:
-                res = NotebookLM().auth_check(test=False)
-                authenticated = bool(res.get("ok"))
-                account = res.get("account")
-                detail = res.get("detail", "")
-            except NotebookLMError as exc:
-                detail = str(exc)
-        else:
-            detail = "notebooklm CLI not found (install requirements-notebooklm.txt)"
-        stored = user_settings.load()
-        return {
-            "cli_found": cli_found,
-            "authenticated": authenticated,
-            "account": account,
-            "detail": detail,
-            "mode": user_settings.effective_mode(),
-            "notebook_id": stored.get("notebook_id"),
-            "notebook_title": stored.get("notebook_title"),
-            "login": LOGIN.status(),
-        }
-
-    return await run_in_threadpool(_collect)
-
-
-@app.get("/api/notebooklm/notebooks")
-async def notebooklm_list_notebooks() -> dict:
-    def _do() -> dict:
-        try:
-            return {"ok": True, "notebooks": NotebookLM().list_notebooks()}
-        except NotebookLMAuthError:
-            return {"ok": False, "error": "not_authenticated", "notebooks": []}
-        except NotebookLMError as exc:
-            return {"ok": False, "error": str(exc), "notebooks": []}
-
-    return await run_in_threadpool(_do)
-
-
-@app.post("/api/notebooklm/notebooks")
-async def notebooklm_create_notebook(req: NotebookCreateRequest) -> dict:
-    title = (req.title or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="Notebook title is required.")
-
-    def _do() -> dict:
-        nlm = NotebookLM()
-        nb_id = nlm.create_notebook(title, set_active=False)
-        try:
-            nlm.set_notebook(nb_id)  # make it the CLI's current notebook too
-        except NotebookLMError:
-            pass  # non-fatal: we pass -n explicitly anyway
-        user_settings.save(notebook_id=nb_id, notebook_title=title)
-        return {"ok": True, "notebook_id": nb_id, "title": title}
-
-    try:
-        return await run_in_threadpool(_do)
-    except NotebookLMAuthError:
-        raise HTTPException(status_code=401, detail="Not connected to NotebookLM.")
-    except NotebookLMError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
-
-
-@app.post("/api/notebooklm/use")
-async def notebooklm_use(req: UseNotebookRequest) -> dict:
-    nb_id = (req.notebook_id or "").strip()
-    if not nb_id:
-        raise HTTPException(status_code=400, detail="notebook_id is required.")
-
-    def _do() -> dict:
-        nlm = NotebookLM()
-        nlm.set_notebook(nb_id)
-        title = None
-        try:  # best-effort: resolve a human-readable title
-            for nb in nlm.list_notebooks():
-                if nb["id"] == nb_id:
-                    title = nb["title"]
-                    break
-        except NotebookLMError:
-            pass
-        user_settings.save(notebook_id=nb_id, notebook_title=title)
-        return {"ok": True, "notebook_id": nb_id, "title": title}
-
-    try:
-        return await run_in_threadpool(_do)
-    except NotebookLMAuthError:
-        raise HTTPException(status_code=401, detail="Not connected to NotebookLM.")
-    except NotebookLMError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
-
-
-@app.post("/api/notebooklm/settings")
-async def notebooklm_save_settings(req: NlmSettingsRequest) -> dict:
-    updates: dict = {}
-    if req.mode is not None:
-        if req.mode not in ("auto", "source", "off"):
-            raise HTTPException(status_code=400, detail="mode must be one of: auto, source, off")
-        updates["notebooklm_mode"] = req.mode
-    if req.notebook_id is not None:
-        updates["notebook_id"] = req.notebook_id.strip() or None
-    try:
-        saved = user_settings.save(**updates)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    return {"ok": True, "settings": saved, "mode": user_settings.effective_mode()}
-
-
-@app.post("/api/notebooklm/login")
-async def notebooklm_login(req: LoginRequest) -> dict:
-    """Start the guided Google sign-in via the official CLI browser flow.
-
-    The email address is format-validated only: it is never stored, logged, or
-    sent anywhere. The CLI does not accept an email parameter — the student
-    selects their Google account in the browser window that opens.
-    """
-    email = (req.email or "").strip()
-    if email and not EMAIL_RE.match(email):
-        raise HTTPException(status_code=400, detail="That does not look like a valid email address.")
-    started, message = await run_in_threadpool(LOGIN.start)
-    if not started:
-        raise HTTPException(status_code=409, detail=message)
+    n_dir = Path(job.output_dir) / "notes" if job.output_dir else None
     return {
         "ok": True,
-        "note": "Complete the sign-in in the browser window that opened; choose your Google account there.",
-        "login": LOGIN.status(),
+        "job_id": job.id,
+        "notes_status": job.notes_status,
+        "notes_error": job.notes_error,
+        "notes_mode": job.notes_mode,
+        "has_notes": bool(n_dir and (n_dir / "notes.json").is_file()),
+        "has_edited": bool(n_dir and (n_dir / "notes_edited.json").is_file()),
+        "llm_configured": notes_llm.settings_from_config().configured,
     }
 
 
-@app.get("/api/notebooklm/login/status")
-async def notebooklm_login_status() -> dict:
-    return {"ok": True, "login": LOGIN.status()}
+@app.get("/api/jobs/{job_id}/study-notes/download")
+async def download_study_notes(job_id: str, format: str = Query("md")) -> Response:
+    """Download generated (or edited) notes: format=md|json|html.
+
+    md/json download as attachments; html is served inline so the
+    print-ready view opens directly in a browser tab (Ctrl+P → Save as
+    PDF) — the zero-dependency PDF path.
+    """
+    job = _job_or_404(job_id)
+    fmt = (format or "md").lower()
+    if fmt not in ("md", "json", "html"):
+        raise HTTPException(status_code=400, detail="format must be md, json, or html")
+    try:
+        path, inline, media, filename = await run_in_threadpool(_store().notes_download, job, fmt)
+    except JobSubmitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    if fmt == "html":
+        # Inline: the print view should open in the tab, not download.
+        if path is not None:
+            return FileResponse(path, media_type=media)
+        return Response(content=inline or "", media_type=media)
+    if path is not None:
+        return FileResponse(path, media_type=media, filename=filename)
+    return Response(
+        content=inline or "", media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
-@app.post("/api/notebooklm/login/cancel")
-async def notebooklm_login_cancel() -> dict:
-    cancelled = LOGIN.cancel()
-    return {"ok": True, "cancelled": cancelled, "login": LOGIN.status()}
-
-
-@app.post("/api/notebooklm/disconnect")
-async def notebooklm_disconnect() -> dict:
-    """Clear the saved NotebookLM session (Google account itself is untouched)."""
-
-    def _do() -> dict:
-        detail = ""
-        if find_cli() is not None:
-            try:
-                detail = NotebookLM().disconnect()
-            except NotebookLMError as exc:
-                detail = str(exc)
-        user_settings.save(notebook_id=None, notebook_title=None)
-        return {"ok": True, "detail": detail}
-
-    return await run_in_threadpool(_do)
-
-
-@app.post("/api/notebooklm/test")
-async def notebooklm_test() -> dict:
-    """Verify the saved session against NotebookLM (requires network)."""
-
-    def _do() -> dict:
-        if find_cli() is None:
-            return {"ok": False, "detail": "notebooklm CLI not found."}
-        try:
-            res = NotebookLM().auth_check(test=True)
-        except NotebookLMError as exc:
-            return {"ok": False, "detail": str(exc)}
-        ok = bool(res.get("ok"))
-        return {
-            "ok": ok,
-            "account": res.get("account"),
-            "detail": res.get("detail") or ("Connection verified." if ok else "Check failed."),
-        }
-
-    return await run_in_threadpool(_do)
+@app.put("/api/jobs/{job_id}/study-notes/edited")
+async def save_edited_study_notes(job_id: str, req: NotesEditedRequest) -> dict:
+    """Validate and persist user-edited notes (raw transcript is never touched)."""
+    job = _job_or_404(job_id)
+    try:
+        await run_in_threadpool(_store().save_edited_notes, job, req.notes)
+    except JobSubmitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True}
 
 
 # ------------------------------------------------------------- legacy API ---

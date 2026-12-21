@@ -1,6 +1,6 @@
 """Background job pipeline.
 
-    upload -> decode audio -> VAD segmentation -> ASR -> transcript files -> NotebookLM
+    upload -> decode audio -> VAD segmentation -> ASR -> transcript files
 
 A single worker thread serializes ASR decoding (the recognizer is not
 thread-safe and RAM is finite), so queued uploads simply wait their turn while
@@ -10,6 +10,7 @@ does not (documented limitation for a local tool).
 """
 from __future__ import annotations
 
+import json
 import logging
 import queue
 import threading
@@ -18,33 +19,27 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 from . import config
 from .audio_io import ensure_target_rate, load_audio
-from .notebooklm_client import (
-    NotebookLM,
-    NotebookLMBlockedError,
-    NotebookLMError,
-    NotebookLMAuthError,
-    NotebookLMNetworkError,
-    find_cli,
-)
 from .transcript import Meta, build_paragraphs, save_outputs
 
 logger = logging.getLogger(__name__)
 
 # job statuses
 QUEUED, PROCESSING, DONE, ERROR = "queued", "processing", "done", "error"
-# NotebookLM states
-NLM_PENDING, NLM_OK, NLM_SKIPPED, NLM_FAILED = "pending", "ok", "skipped", "failed"
+# Study-notes states (local feature)
+NOTES_NONE, NOTES_QUEUED, NOTES_RUNNING, NOTES_DONE, NOTES_ERROR = (
+    "none", "queued", "running", "done", "error",
+)
 
 _STAGE_LABELS = {
     QUEUED: "Waiting in queue",
     "decoding-audio": "Reading audio file",
     "transcribing": "Transcribing speech",
     "writing-files": "Preparing transcript files",
-    "syncing-notebooklm": "Sending to NotebookLM",
     DONE: "Done",
     ERROR: "Error",
 }
@@ -70,6 +65,11 @@ def _friendly_error(exc: Exception) -> str:
     return f"Unexpected error: {type(exc).__name__}: {exc}"
 
 
+def notes_dir(job: "Job") -> Path:
+    """Directory holding a job's generated study notes (created on demand)."""
+    return Path(job.output_dir) / "notes" if job.output_dir else Path() / "notes"
+
+
 @dataclass
 class Job:
     id: str
@@ -89,11 +89,11 @@ class Job:
     output_dir: Optional[str] = None
     files: dict = field(default_factory=dict)  # format -> download URL
     preview: str = ""
-    nlm_state: str = NLM_PENDING
-    nlm_message: str = ""
-    notebook_id: Optional[str] = None
-    source_id: Optional[str] = None
     upload_path: Optional[str] = field(default=None, repr=False)
+    # Structured study notes (local)
+    notes_status: str = NOTES_NONE
+    notes_error: str = ""
+    notes_mode: str = ""  # "basic" | "llm-enhanced" once generated
 
     @property
     def title(self) -> str:
@@ -122,39 +122,52 @@ class Job:
             "window_count": self.window_count,
             "files": dict(self.files),
             "preview": self.preview,
-            "nlm": {
-                "state": self.nlm_state,
-                "message": self.nlm_message,
-                "notebook_id": self.notebook_id,
-                "source_id": self.source_id,
-            },
+            "notes_status": self.notes_status,
+            "notes_error": self.notes_error,
+            "notes_mode": self.notes_mode,
+            "has_notes": notes_dir(self).joinpath("notes.json").is_file() if self.output_dir else False,
+            "has_edited_notes": (notes_dir(self) / "notes_edited.json").is_file()
+            if self.output_dir else False,
         }
 
 
 class JobStore:
-    def __init__(self, asr_service, *, output_dir: Optional[Path] = None, nlm: Optional[NotebookLM] = None):
+    def __init__(self, asr_service, *, output_dir: Optional[Path] = None):
         self.asr = asr_service
         self.output_dir = Path(output_dir) if output_dir else config.OUTPUT_DIR
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._incoming = self.output_dir / "_incoming"
         self._incoming.mkdir(exist_ok=True)
-        self.nlm = nlm if nlm is not None else NotebookLM()
         self._jobs: dict[str, Job] = {}
         self._queue: "queue.Queue[str]" = queue.Queue()
         self._lock = threading.Lock()
         self._worker: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        # Study-notes worker: a second, single-threaded queue so note
+        # generation never blocks (or re-runs) ASR, and repeated requests
+        # can never produce conflicting outputs.
+        self._notes_queue: "queue.Queue[str]" = queue.Queue()
+        self._notes_worker: Optional[threading.Thread] = None
+        self._notes_stop = threading.Event()
 
     # ------------------------------------------------------------- lifecycle
     def start(self) -> None:
         self._worker = threading.Thread(target=self._worker_loop, name="asr-worker", daemon=True)
         self._worker.start()
+        self._notes_worker = threading.Thread(
+            target=self._notes_worker_loop, name="notes-worker", daemon=True
+        )
+        self._notes_worker.start()
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
         self._queue.put("__stop__")
         if self._worker is not None:
             self._worker.join(timeout=timeout)
+        self._notes_stop.set()
+        self._notes_queue.put("__stop__")
+        if self._notes_worker is not None:
+            self._notes_worker.join(timeout=timeout)
 
     # ---------------------------------------------------------------- submit
     def submit(self, filename: str, fileobj) -> Job:
@@ -280,10 +293,6 @@ class JobStore:
             job.rtf = stats["rtf"]
             job.window_count = result.window_count
 
-            # 4. NotebookLM sync (never fatal for the job itself)
-            self._set(job, stage="syncing-notebooklm", progress=0.93)
-            self._push_notebooklm(job, files["txt"], meta.title)
-
             self._set(job, status=DONE, stage=DONE, progress=1.0, finished_at=time.time())
             logger.info(
                 "job %s done: %.0fs audio in %.1fs (RTF %.3f, %d windows)",
@@ -302,87 +311,180 @@ class JobStore:
                 except OSError:
                     pass
 
-    # ------------------------------------------------------------ NotebookLM
-    def _push_notebooklm(self, job: Job, txt_path: Path, title: str, *, force: bool = False) -> None:
-        """Add the transcript to NotebookLM. Never raises — records state on the job.
+    # -------------------------------------------------------- study notes ---
+    # Local, optional, deterministic: no external services and no ASR re-run.
+    # Generation happens on a dedicated single worker thread, so
+    # long lectures never block request handling or the transcription queue,
+    # and repeated requests can never produce conflicting outputs.
 
-        ``force=True`` (manual push from the UI) ignores the auto-sync mode
-        setting; the student explicitly asked for it.
-        """
-        from . import settings as user_settings
-
-        mode = user_settings.effective_mode()
-        if mode == "off" and not force:
-            self._set(job, nlm_state=NLM_SKIPPED,
-                      nlm_message="NotebookLM sync is disabled. Enable it in Settings, or use the push button.")
-            return
-        if find_cli() is None:
-            self._set(job, nlm_state=NLM_SKIPPED, nlm_message=(
-                "notebooklm CLI not found — install the NotebookLM extras "
-                "(requirements-notebooklm.txt) to enable sync. "
-                "Your transcript is saved and downloadable regardless."
-            ))
-            return
-        try:
-            source_id, nb_id = self.nlm.add_transcript_file(
-                txt_path, title,
-                notebook_id=user_settings.effective_notebook_id(),
-                allow_create=(mode == "auto" or force),
-            )
-            self._set(job, nlm_state=NLM_OK, nlm_message="Transcript added to NotebookLM.",
-                      notebook_id=nb_id, source_id=source_id)
-            logger.info("job %s -> NotebookLM source %s (notebook %s)", job.id, source_id, nb_id)
-        except NotebookLMAuthError:
-            self._set(job, nlm_state=NLM_FAILED, nlm_message=(
-                "Not connected to NotebookLM (or the session expired). "
-                "Use 'Connect account' in Settings, then send again."
-            ))
-        except NotebookLMBlockedError:
-            # Google refused the request (403 class): network path blocked or
-            # flagged, or a security check. Never auto-retried.
-            logger.info("job %s NotebookLM request refused (403 class)", job.id)
-            self._set(job, nlm_state=NLM_FAILED, nlm_message=(
-                "Google refused the NotebookLM request (HTTP 403) — your network "
-                "path is blocked or flagged (VPN/proxy exit), or a Google "
-                "security check triggered. Nemo-Note will not retry automatically. "
-                "Try a different VPN server or system/TUN mode, wait a while, and "
-                "send again. If it persists, reconnect your account in Settings "
-                "(the saved session may be stale). Your transcript is saved "
-                "locally either way."
-            ))
-        except NotebookLMNetworkError as exc:
-            # Connectivity problem — do NOT tell the student their sign-in
-            # expired; the saved session may be perfectly valid.
-            logger.info("job %s NotebookLM sync unreachable: %s", job.id, exc)
-            self._set(job, nlm_state=NLM_FAILED, nlm_message=(
-                "Could not reach NotebookLM (network or proxy problem). "
-                "Your session may still be valid — check the connection and send again."
-            ))
-        except NotebookLMError as exc:
-            self._set(job, nlm_state=NLM_FAILED, nlm_message=str(exc))
-        except Exception:
-            logger.exception("unexpected NotebookLM failure for job %s", job.id)
-            self._set(job, nlm_state=NLM_FAILED, nlm_message="Unexpected NotebookLM error (see server log).")
-
-    def push_job_to_notebooklm(self, job: Job) -> None:
-        """Manual (re-)push triggered from the UI."""
+    def request_notes(self, job_id: str, *, basic: bool = False) -> Job:
+        """Queue structured study-notes generation for a finished job."""
+        job = self.get(job_id)
+        if job is None:
+            raise JobSubmitError(f"Job '{job_id}' not found.", status_code=404)
         if job.status != DONE or not job.output_dir:
             raise JobSubmitError("This job has not finished successfully yet.", status_code=409)
-        txt = Path(job.output_dir) / "transcript.txt"
-        if not txt.is_file():
-            raise JobSubmitError("Transcript file is missing on disk.", status_code=409)
-        self._set(job, nlm_state=NLM_PENDING, nlm_message="")
-        self._push_notebooklm(job, txt, job.title, force=True)
-        self._set(job, stage=DONE if job.status == DONE else job.stage)
+        with self._lock:
+            if job.notes_status in (NOTES_QUEUED, NOTES_RUNNING):
+                raise JobSubmitError(
+                    "Study notes are already being generated for this job.", status_code=409
+                )
+            self._set(job, notes_status=NOTES_QUEUED, notes_error="")
+        self._notes_queue.put((job_id, bool(basic)))
+        logger.info("study notes queued for job %s (basic=%s)", job_id, basic)
+        return job
 
-    def generate_notes(self, job: Job) -> str:
-        """Ask NotebookLM to turn the transcript into structured study notes."""
-        from . import settings as user_settings
+    def _notes_worker_loop(self) -> None:
+        while not self._notes_stop.is_set():
+            try:
+                item = self._notes_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if item == "__stop__":
+                break
+            job_id, basic = item
+            job = self.get(job_id)
+            if job is None or job.status != DONE:
+                continue
+            self._process_notes(job, basic=basic)
 
-        if job.status != DONE:
-            raise JobSubmitError("This job has not finished successfully yet.", status_code=409)
-        if find_cli() is None:
-            raise JobSubmitError("notebooklm CLI not found — install requirements-notebooklm.txt.", status_code=409)
-        # Target the notebook this transcript actually landed in when known.
-        notebook_id = job.notebook_id or user_settings.effective_notebook_id()
-        return self.nlm.generate_notes(job.title, notebook_id=notebook_id)
+    def _process_notes(self, job: Job, *, basic: bool) -> None:
+        """Generate and save structured notes. Never raises — records state."""
+        self._set(job, notes_status=NOTES_RUNNING, notes_error="")
+        try:
+            from . import study_notes as sn
+
+            transcript_json = Path(job.output_dir) / "transcript.json"
+            if not transcript_json.is_file():
+                raise ValueError(
+                    "transcript files are missing for this job (transcript.json not found)."
+                )
+            data = json.loads(transcript_json.read_text(encoding="utf-8"))
+            segments = [
+                SimpleNamespace(
+                    start=float(s.get("start", 0.0)),
+                    end=float(s.get("end", 0.0)),
+                    text=str(s.get("text", "")),
+                )
+                for s in (data.get("segments") or [])
+            ]
+            meta = data.get("meta") or {}
+            lecture = {
+                "title": meta.get("title") or job.title,
+                "course": "",
+                "session_number": None,
+                "duration_seconds": meta.get("duration_sec", job.duration_sec),
+                "transcript_id": job.id,
+                "source_name": meta.get("source_name") or job.filename,
+                "created_at": str(meta.get("created_at")
+                                  or datetime.fromtimestamp(job.created_at).isoformat(timespec="seconds")),
+                "asr_model": f"{Path(config.MODEL_DIR).name} (sherpa-onnx)",
+            }
+
+            llm_enrich = None
+            if not basic:
+                from . import notes_llm
+
+                if notes_llm.settings_from_config().configured:
+                    llm_enrich = lambda notes, lang: notes_llm.enrich(notes, lang)
+
+            notes = sn.generate_notes(
+                segments, lecture=lecture,
+                language=(config.NOTES_LANG or "").strip().lower(),
+                llm_enrich=llm_enrich,
+            )
+            problems = sn.validate_notes(notes)
+            if problems:
+                raise ValueError("notes failed validation: " + "; ".join(problems))
+
+            n_dir = notes_dir(job)
+            n_dir.mkdir(parents=True, exist_ok=True)
+            # Regeneration replaces the generated artifacts; a stale edited
+            # copy would silently shadow them, so it goes with the old run.
+            (n_dir / "notes_edited.json").unlink(missing_ok=True)
+
+            cleaned = sn.clean_transcript(segments)
+            lines: list[str] = []
+            for s in cleaned.sentences:
+                if s.para_start and lines:
+                    lines.append("")
+                lines.append(s.text)
+            sn.atomic_write_text(n_dir / "cleaned_transcript.txt", "\n".join(lines) + "\n")
+            sn.atomic_write_text(
+                n_dir / "notes.json", json.dumps(notes, ensure_ascii=False, indent=2)
+            )
+            sn.atomic_write_text(n_dir / "notes.md", sn.render_markdown(notes))
+            sn.atomic_write_text(n_dir / "notes.html", sn.render_html(notes))
+
+            mode = (notes.get("generator") or {}).get("mode", "basic")
+            self._set(job, notes_status=NOTES_DONE, notes_mode=mode, notes_error="")
+            logger.info(
+                "study notes ready for job %s (%s, %d topics)",
+                job.id, mode, len(notes.get("topics") or []),
+            )
+        except Exception as exc:
+            logger.exception("study notes failed for job %s", job.id)
+            self._set(job, notes_status=NOTES_ERROR, notes_error=_friendly_error(exc))
+
+    def save_edited_notes(self, job: Job, data: dict) -> dict:
+        """Validate and persist a user-edited notes object (atomic write).
+
+        The raw transcript is never touched; the edited version is stored
+        beside the generated notes and takes precedence for all exports.
+        """
+        from . import study_notes as sn
+
+        if job.status != DONE or not job.output_dir:
+            raise JobSubmitError("This job has no finished transcript to annotate.", status_code=409)
+        if not isinstance(data, dict):
+            raise ValueError("edited notes must be a JSON object")
+        problems = sn.validate_notes(data)
+        if problems:
+            raise ValueError("; ".join(problems))
+        normalized = sn.normalize_notes(data)
+        n_dir = notes_dir(job)
+        n_dir.mkdir(parents=True, exist_ok=True)
+        sn.atomic_write_text(
+            n_dir / "notes_edited.json",
+            json.dumps(normalized, ensure_ascii=False, indent=2),
+        )
+        return normalized
+
+    def notes_download(self, job: Job, fmt: str):
+        """Resolve a notes download: ``(file_path | None, inline_text | None,
+        media_type, filename)``. The edited version wins when present."""
+        from . import study_notes as sn
+
+        n_dir = notes_dir(job)
+        generated = {
+            "json": n_dir / "notes.json",
+            "md": n_dir / "notes.md",
+            "html": n_dir / "notes.html",
+        }.get(fmt)
+        if generated is None or not generated.is_file():
+            raise JobSubmitError(
+                "No study notes generated yet — press 'Generate study notes' first.",
+                status_code=409,
+            )
+        stem = (Path(job.filename).stem or "lecture").strip() or "lecture"
+        base = f"{stem}_notes"
+        media = {"json": "application/json", "md": "text/markdown; charset=utf-8",
+                 "html": "text/html; charset=utf-8"}[fmt]
+        edited = n_dir / "notes_edited.json"
+        if fmt == "json":
+            if edited.is_file():
+                return edited, None, media, f"{base}.json"
+            return generated, None, media, f"{base}.json"
+        # md / html: always render on the fly from the JSON source — the
+        # edited version wins when present, and the renderer's current
+        # styling applies even to notes generated before a styling update.
+        src = edited if edited.is_file() else n_dir / "notes.json"
+        if not src.is_file():
+            raise JobSubmitError(
+                "No study notes generated yet — press 'Generate study notes' first.",
+                status_code=409,
+            )
+        data = json.loads(src.read_text(encoding="utf-8"))
+        rendered = sn.render_markdown(data) if fmt == "md" else sn.render_html(data)
+        name = f"{base}.md" if fmt == "md" else f"{base}_print.html"
+        return None, rendered, media, name

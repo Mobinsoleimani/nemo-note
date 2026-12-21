@@ -32,24 +32,9 @@ class AppConfigResponse(BaseModel):
     supported_extensions: List[str]
     window_seconds: float
     threads: int
-    notebooklm_mode: str
-
-
-class NlmStatusResponse(BaseModel):
-    cli_found: bool
-    authenticated: bool
-    mode: str
-    detail: str = ""
 
 
 # -------------------------------------------------------------------- jobs ---
-class JobNlm(BaseModel):
-    state: str
-    message: str = ""
-    notebook_id: Optional[str] = None
-    source_id: Optional[str] = None
-
-
 class JobResponse(BaseModel):
     id: str
     filename: str
@@ -67,7 +52,6 @@ class JobResponse(BaseModel):
     window_count: Optional[int] = None
     files: Dict[str, str] = {}
     preview: str = ""
-    nlm: JobNlm = JobNlm(state="pending")
 
 
 class JobSummary(BaseModel):
@@ -88,27 +72,13 @@ class JobListResponse(BaseModel):
     jobs: List[JobSummary]
 
 
-class NotesResponse(BaseModel):
-    ok: bool
-    message: str
-    note: str = ""
+class NotesRequest(BaseModel):
+    """Study-notes generation: basic=true skips the optional LLM layer."""
+
+    basic: bool = False
 
 
-# ---------------------------------------------------- NotebookLM management ---
-class LoginRequest(BaseModel):
-    """Optional Gmail address. Validated for format only — never stored or sent."""
+class NotesEditedRequest(BaseModel):
+    """User-edited structured notes (validated server-side)."""
 
-    email: str = ""
-
-
-class NotebookCreateRequest(BaseModel):
-    title: str
-
-
-class UseNotebookRequest(BaseModel):
-    notebook_id: str
-
-
-class NlmSettingsRequest(BaseModel):
-    mode: Optional[str] = None          # "auto" | "source" | "off"
-    notebook_id: Optional[str] = None   # "" clears the selection
+    notes: dict

@@ -115,40 +115,19 @@ SUPPORTED_EXTENSIONS = (
     ".opus", ".webm", ".aiff", ".aif", ".mp4", ".mkv", ".mov",
 )
 
-# ------------------------------------------------------------- NotebookLM ---
-# NotebookLM is strictly optional, and by default every upload is an explicit
-# action from the student (the job card's send button). Automatic syncing is
-# opt-in via Settings — never the shipped default.
-# off    -> never sync automatically (DEFAULT; transcripts are still saved &
-#           downloadable, and can be sent manually from the job card)
-# auto   -> push each transcript to the CLI's current notebook; if no notebook
-#           is active, create a fresh one per lecture (only after the student
-#           enables automatic syncing in Settings)
-# source -> like auto, but never creates notebooks (push fails if none is active)
-NOTEBOOKLM_MODE = _env("NOTEBOOKLM_MODE", "off").lower()
-NOTEBOOKLM_NOTEBOOK_ID = _env("NOTEBOOKLM_NOTEBOOK_ID", "") or None
-NOTEBOOKLM_TIMEOUT = _env_float("NOTEBOOKLM_TIMEOUT", 300.0)
-# Seconds the CLI waits for the human to finish the Google sign-in in the
-# browser window (passed to `notebooklm login --browser-timeout`).
-NOTEBOOKLM_LOGIN_TIMEOUT = _env_float("NOTEBOOKLM_LOGIN_TIMEOUT", 300.0)
-# Extra seconds the app lets the login process live *after* the CLI's own
-# browser timeout, so it can finish cookie capture, the storage write, and
-# post-login work (e.g. language sync) and report its own outcome. The app's
-# kill deadline is LOGIN_TIMEOUT + GRACE and is always reached *after* the
-# CLI's internal deadline (the CLI's clock starts later than the app's).
-# Raise it on very slow networks; the default covers navigation retries plus
-# post-login operations. A timed-out attempt is additionally verified against
-# the saved session before being reported as a failure.
-NOTEBOOKLM_LOGIN_GRACE = max(0.0, _env_float("NOTEBOOKLM_LOGIN_GRACE", 120.0))
-# Browser used for the Google sign-in. Empty = automatic: use a system
-# Google Chrome / Microsoft Edge sign-in window if either is installed;
-# otherwise import the Google session from another installed browser
-# (Firefox, Brave, Chromium, ... — the browser must be signed in to Google).
-# Set "chromium" to opt in to the bundled browser (one-time ~150 MB
-# download), "chrome"/"msedge" to force a sign-in window, or any supported
-# browser name (firefox, brave, edge, safari, arc, vivaldi, opera, ...) to
-# import that browser's session directly. (notebooklm-py 0.8.4.)
-NOTEBOOKLM_LOGIN_BROWSER = _env("NOTEBOOKLM_LOGIN_BROWSER", "").strip().lower()
-# Wall-clock budget (seconds) for `notebooklm auth check` subprocess calls —
-# both the post-login verification and the UI status/test-connection checks.
-NOTEBOOKLM_AUTH_CHECK_TIMEOUT = _env_float("NOTEBOOKLM_AUTH_CHECK_TIMEOUT", 60.0)
+# ------------------------------------------------------- study notes (LLM) ---
+# Structured study notes work fully offline and deterministically (Basic
+# Notes). An optional LLM provider can enrich explanations/objectives/
+# questions — it is DISABLED by default and never called unless enabled and
+# fully configured here (no silent external calls, no paid service implied).
+# The provider speaks the OpenAI-compatible chat-completions protocol, which
+# covers local runners (Ollama http://localhost:11434/v1, LM Studio
+# http://localhost:1234/v1) and cloud APIs alike.
+NOTES_LLM_ENABLED = _env("NOTES_LLM_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+NOTES_LLM_BASE_URL = _env("NOTES_LLM_BASE_URL", "").strip()
+NOTES_LLM_API_KEY = _env("NOTES_LLM_API_KEY", "").strip()
+NOTES_LLM_MODEL = _env("NOTES_LLM_MODEL", "").strip()
+NOTES_LLM_TIMEOUT = _env_float("NOTES_LLM_TIMEOUT", 120.0)
+# Output language for generated notes: "" = auto-detect from the transcript
+# (Persian vs Latin script), "fa" = Persian, "en" = English.
+NOTES_LANG = _env("NOTES_LANG", "").strip().lower()
